@@ -669,20 +669,21 @@ class BonPrelevement extends CommonObject
 					$result = $fac->fetch($facs[$i][0]);
 
 					$amounts[$fac->id] = $facs[$i][1];
-					$currencyoftransfer = (empty($facs[$i][3]) ? getDolCurrency() : $facs[$i][3]);
-					$amountspercurrency[$currencyoftransfer][$fac->id] = (float) ($currencyoftransfer == getDolCurrency() ? $facs[$i][1] : $facs[$i][2]);
+					$requestedamountincurrency = $facs[$i][2];
+					$currencyoftransfer = $facs[$i][3] ?: getDolCurrency();
+					$amountspercurrency[$currencyoftransfer][$fac->id] = (float) ($currencyoftransfer == getDolCurrency() ? $facs[$i][1] : $requestedamountincurrency);
 					$amountincurrency = null;
 					if ($this->type == 'bank-transfer') {
 						if ($type == 'salary') {
 							$amountsperthirdparty[$fac->fk_user][$fac->id] = $facs[$i][1];
 						} elseif ($fac instanceof ExpenseReport) {
 							$amountsperthirdparty[$fac->id][$fac->fk_user_author] = $facs[$i][1];
-							if ($facs[$i][2] !== null && $fac->isInForeignCurrency()) {
-								$amountincurrency = (float) $facs[$i][2];
+							if ($requestedamountincurrency !== null && $fac->isInForeignCurrency()) {
+								$amountincurrency = (float) $requestedamountincurrency;
 								$expensereportsincurrency[$fac->id] = array('code' => $fac->multicurrency_code, 'amount' => $amountincurrency);
 							}
-						} elseif ($facs[$i][2] !== null && !empty($fac->multicurrency_code) && $fac->multicurrency_code != getDolCurrency()) {
-							$amountincurrency = (float) $facs[$i][2];
+						} elseif ($requestedamountincurrency !== null && !empty($fac->multicurrency_code) && $fac->multicurrency_code != getDolCurrency()) {
+							$amountincurrency = (float) $requestedamountincurrency;
 							$multicurrencyamountsperthirdparty[$fac->socid.'-'.$fac->multicurrency_code][$fac->id] = $amountincurrency;
 						} else {
 							$amountsperthirdparty[$fac->socid][$fac->id] = $facs[$i][1];
@@ -806,7 +807,11 @@ class BonPrelevement extends CommonObject
 					$paiement->num_payment = $this->ref; // Set ref of direct debit note
 					$paiement->id_prelevement = $this->id;
 
-					$result = $paiement->create($user, 1); // This use ->paiementid, that is ID of payment mode. closepaidinvoices=1 to convert deposit invoice to available credit
+					if ($paiement instanceof PaymentExpenseReport) {
+						$result = $paiement->create($user);
+					} else {
+						$result = $paiement->create($user, 1); // This use ->paiementid, that is ID of payment mode. closepaidinvoices=1 to convert deposit invoice to available credit
+					}
 
 					if ($result < 0) {
 						$error++;
@@ -990,8 +995,8 @@ class BonPrelevement extends CommonObject
 	 *
 	 *  @param	int<0,1>	$amounts 		If you want to get the amount of the order for each invoice, salary or expense report
 	 *  @param	'bank-transfer'|'salary'|'expensereport'|'' $type	'salary' for type=salary, 'expensereport' for type=expensereport (default = supplier invoice
-	 *	@return	array<array{int,float,?float,?string}>|int[]	Array(Id of invoices/salary/expense report, Amount to pay, Amount in the currency of transfer, Currency of transfer)
-	 *	@phpstan-return	($amounts is 0 ? int[] : array<array{int,float,?float,?string}>)
+	 *	@return	array<array{0:int,1:float,2:?float,3:?string}>|int[]	Array(Id of invoices/salary/expense report, Amount to pay, Amount in the currency of transfer, Currency of transfer)
+	 *	@phpstan-return	($amounts is 0 ? int[] : array<array{0:int,1:float,2:?float,3:?string}>)
 	 */
 	private function getListInvoices($amounts = 0, $type = '')
 	{
@@ -2327,12 +2332,10 @@ class BonPrelevement extends CommonObject
 						$documenttable = 'expensereport';
 						$documentuserfield = 'fk_user_author';
 						$documenturl = '/expensereport/card.php?id=';
-						$documentcurrency = "COALESCE(NULLIF(s.multicurrency_code, ''), '".$this->db->escape(getDolCurrency())."')";
 					} else {
 						$documenttable = 'salary';
 						$documentuserfield = 'fk_user';
 						$documenturl = '/salaries/card.php?id=';
-						$documentcurrency = "'".$this->db->escape(getDolCurrency())."'";
 					}
 					$sql = "SELECT u.rowid as userId, u.address, u.zip, u.town, c.code as country_code, CONCAT(u.firstname,' ',u.lastname) as nom,";
 					//$sql .= " pl.code_banque as cb, pl.code_guichet as cg, pl.number as cc, ";
@@ -2353,7 +2356,11 @@ class BonPrelevement extends CommonObject
 					$sql .= " AND s." . $this->db->sanitize($documentuserfield) . " = u.rowid";
 					$sql .= " AND rib.fk_user = s." . $this->db->sanitize($documentuserfield);
 					$sql .= " AND rib.default_rib = 1";
-					$sql .= " AND COALESCE(NULLIF(rib.currency_code, ''), '".$this->db->escape(getDolCurrency())."') = ".$documentcurrency;
+					if ($documenttable == 'expensereport') {
+						$sql .= " AND COALESCE(NULLIF(rib.currency_code, ''), '".$this->db->escape(getDolCurrency())."') = COALESCE(NULLIF(s.multicurrency_code, ''), '".$this->db->escape(getDolCurrency())."')";
+					} else {
+						$sql .= " AND COALESCE(NULLIF(rib.currency_code, ''), '".$this->db->escape(getDolCurrency())."') = '".$this->db->escape(getDolCurrency())."'";
+					}
 				} else {
 					$documenturl = '/fourn/facture/card.php?facid=';
 					$sql = "SELECT soc.rowid as socid, soc.code_client as code, soc.address, soc.zip, soc.town, c.code as country_code,";
