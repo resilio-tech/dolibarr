@@ -806,7 +806,11 @@ class BonPrelevement extends CommonObject
 					$paiement->num_payment = $this->ref; // Set ref of direct debit note
 					$paiement->id_prelevement = $this->id;
 
-					$result = $paiement->create($user, 1); // This use ->paiementid, that is ID of payment mode. closepaidinvoices=1 to convert deposit invoice to available credit
+					if ($paiement instanceof PaymentExpenseReport) {
+						$result = $paiement->create($user);
+					} else {
+						$result = $paiement->create($user, 1); // This use ->paiementid, that is ID of payment mode. closepaidinvoices=1 to convert deposit invoice to available credit
+					}
 
 					if ($result < 0) {
 						$error++;
@@ -990,8 +994,8 @@ class BonPrelevement extends CommonObject
 	 *
 	 *  @param	int<0,1>	$amounts 		If you want to get the amount of the order for each invoice, salary or expense report
 	 *  @param	'bank-transfer'|'salary'|'expensereport'|'' $type	'salary' for type=salary, 'expensereport' for type=expensereport (default = supplier invoice
-	 *	@return	array<array{int,float,?float,?string}>|int[]	Array(Id of invoices/salary/expense report, Amount to pay, Amount in the currency of transfer, Currency of transfer)
-	 *	@phpstan-return	($amounts is 0 ? int[] : array<array{int,float,?float,?string}>)
+	 *	@return	array<array{0:int,1:float,2:?float,3:?string}>|int[]	Array(Id of invoices/salary/expense report, Amount to pay, Amount in the currency of transfer, Currency of transfer)
+	 *	@phpstan-return	($amounts is 0 ? int[] : array<array{0:int,1:float,2:?float,3:?string}>)
 	 */
 	private function getListInvoices($amounts = 0, $type = '')
 	{

@@ -3919,7 +3919,7 @@ class BookKeeping extends CommonObject
 			}
 
 			$line = new BookKeeping($this->db);
-			$line->doc_date = $invoice->date_closing;
+			$line->doc_date = (int) $invoice->date_closing;
 			$line->date_lim_reglement = $this->db->jdate($obj->date_lim_reglement);
 			$line->doc_ref = $obj->doc_ref;
 			$line->doc_type = 'customer_invoice';
