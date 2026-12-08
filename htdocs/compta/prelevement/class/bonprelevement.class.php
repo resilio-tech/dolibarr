@@ -2340,8 +2340,8 @@ class BonPrelevement extends CommonObject
 					$sql = "SELECT u.rowid as userId, u.address, u.zip, u.town, c.code as country_code, CONCAT(u.firstname,' ',u.lastname) as nom,";
 					//$sql .= " pl.code_banque as cb, pl.code_guichet as cg, pl.number as cc, ";
 					$sql .= " pl.client_nom as nom, pl.amount as somme, pl.fk_prelevement_demande,";
-					$sql .= " s.ref as reffac, '' as code, '' as fac_ref_supplier,";
-					$sql .= " p.fk_" . $this->db->sanitize($documenttable) . " as idfac,";
+					$sql .= " s.ref as reffac,";
+					$sql .= " p.fk_" . $this->db->sanitize($documenttable) . " as idfac, '' as code, '' as fac_ref_supplier,";	// code and fac_ref_supplier are read for supplier invoices only
 					$sql .= " rib.rowid, rib.datec, rib.iban_prefix as iban, rib.bic as bic, rib.rowid as drum, '' as rum, '' as date_rum";
 					$sql .= " FROM";
 					$sql .= " " . MAIN_DB_PREFIX . "prelevement_lignes as pl,";
