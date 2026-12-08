@@ -661,3 +661,6 @@ ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE_DESC=Au paiement d'une facture fournisseur o
 ExchangeDifference=Écart de change
 ACCOUNTING_ACCOUNT_EXCHANGE_GAIN=Compte (du plan comptable) des gains de change
 ACCOUNTING_ACCOUNT_EXCHANGE_LOSS=Compte (du plan comptable) des pertes de change
+InvoicesToIssue=Factures à établir
+InvoicesToIssueDesc=Commandes client ouvertes et pas entièrement facturées au %s, avec les factures datées jusqu'à cette date. Le montant réalisé à cette date est calculé au prorata de la période de chaque ligne (de la date de commande à la date de livraison pour une ligne sans période), et le montant déjà facturé couvre d'abord le début de la commande.
+LeftToInvoiceInYear=Reste à facturer en %s
