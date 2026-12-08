@@ -39,7 +39,10 @@ require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 
 $langs->loadLangs(array("accountancy", "bills", "orders", "sendings"));
 
-$year = GETPOSTINT('year') ?: (int) dol_print_date(dol_now(), '%Y');
+$year = GETPOSTINT('year');
+if ($year < 1000 || $year > 9999) {
+	$year = (int) dol_print_date(dol_now(), '%Y');
+}
 
 if (!isModEnabled('accounting') || !isModEnabled('order')) {
 	accessforbidden();
@@ -47,7 +50,7 @@ if (!isModEnabled('accounting') || !isModEnabled('order')) {
 if ($user->socid > 0) {
 	accessforbidden();
 }
-if (!$user->hasRight('accounting', 'mouvements', 'lire')) {
+if (!$user->hasRight('accounting', 'mouvements', 'lire') || !$user->hasRight('commande', 'lire')) {
 	accessforbidden();
 }
 
