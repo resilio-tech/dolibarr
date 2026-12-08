@@ -626,3 +626,43 @@ function accountingAccountIsExcludedFromSplit(string $account): bool
 
 	return false;
 }
+
+/**
+ * Return the part of an amount done by the end of a year, prorated on the days of its period.
+ *
+ * @param	float	$amount		Amount
+ * @param	string	$datestart	Start of the period
+ * @param	string	$dateend	End of the period, the period is the start date alone when it is before the start
+ * @param	int		$year		Year
+ * @return	float
+ */
+function accountingAmountDoneByEndOfYear(float $amount, string $datestart, string $dateend, int $year): float
+{
+	$utc = new DateTimeZone('UTC');
+	$start = new DateTimeImmutable(substr($datestart, 0, 10), $utc);
+	$end = max($start, new DateTimeImmutable(substr($dateend, 0, 10), $utc));
+	$endofyear = new DateTimeImmutable($year.'-12-31', $utc);
+	if ($start > $endofyear) {
+		return 0.0;
+	}
+	if ($end <= $endofyear) {
+		return $amount;
+	}
+
+	return (float) price2num($amount * ($start->diff($endofyear)->days + 1) / ($start->diff($end)->days + 1), 'MT');
+}
+
+/**
+ * Return the amounts of an order left to invoice for a year and for the years after, the amount already invoiced covering the start of the order first.
+ *
+ * @param	float	$total		Total of the order
+ * @param	float	$done		Part of the total done by the end of the year
+ * @param	float	$invoiced	Amount already invoiced
+ * @return	array{year:float,next:float}
+ */
+function accountingOrderAmountsLeftToInvoice(float $total, float $done, float $invoiced): array
+{
+	$year = max(0.0, (float) price2num($done - $invoiced, 'MT'));
+
+	return array('year' => $year, 'next' => max(0.0, (float) price2num($total - $invoiced - $year, 'MT')));
+}

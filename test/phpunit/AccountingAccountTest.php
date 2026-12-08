@@ -323,4 +323,30 @@ class AccountingAccountTest extends CommonClassTest
 		$this->assertFalse(accountingAccountIsExcludedFromSplit('2300'));
 		$this->assertFalse(accountingAccountIsExcludedFromSplit('3400'));
 	}
+
+	/**
+	 * testAccountingAmountDoneByEndOfYear
+	 *
+	 * @return	void
+	 */
+	public function testAccountingAmountDoneByEndOfYear()
+	{
+		$this->assertSame(1000.0, accountingAmountDoneByEndOfYear(1000, '2026-03-01', '2026-11-30', 2026));
+		$this->assertSame(0.0, accountingAmountDoneByEndOfYear(1000, '2027-01-01', '2027-06-30', 2026));
+		$this->assertSame(1000.0, accountingAmountDoneByEndOfYear(1000, '2026-12-01', '2026-01-01', 2026));
+		$this->assertSame(505.49, accountingAmountDoneByEndOfYear(1000, '2026-10-01 00:00:00', '2027-03-31 00:00:00', 2026));
+	}
+
+	/**
+	 * testAccountingOrderAmountsLeftToInvoice
+	 *
+	 * @return	void
+	 */
+	public function testAccountingOrderAmountsLeftToInvoice()
+	{
+		$this->assertSame(array('year' => 505.49, 'next' => 494.51), accountingOrderAmountsLeftToInvoice(1000, 505.49, 0));
+		$this->assertSame(array('year' => 5.49, 'next' => 494.51), accountingOrderAmountsLeftToInvoice(1000, 505.49, 500));
+		$this->assertSame(array('year' => 0.0, 'next' => 400.0), accountingOrderAmountsLeftToInvoice(1000, 505.49, 600));
+		$this->assertSame(array('year' => 0.0, 'next' => 0.0), accountingOrderAmountsLeftToInvoice(1000, 1000, 1000));
+	}
 }

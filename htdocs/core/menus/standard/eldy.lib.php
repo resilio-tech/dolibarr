@@ -1988,6 +1988,7 @@ function get_left_menu_accountancy($mainmenu, &$newmenu, $usemenuhider = 1, $lef
 
 				// Closure
 				$newmenu->add("/accountancy/closure/index.php?mainmenu=accountancy&leftmenu=accountancy_accountancy_closure", $langs->trans("MenuAccountancyClosure"), 1, $user->hasRight('accounting', 'fiscalyear', 'write'), '', $mainmenu, 'closure');
+				$newmenu->add("/accountancy/closure/invoicestoissue.php?mainmenu=accountancy&leftmenu=accountancy_accountancy_closure", $langs->trans("InvoicesToIssue"), 2, isModEnabled('order') && $user->hasRight('accounting', 'mouvements', 'lire'));
 
 				// Reports
 				$newmenu->add("/accountancy/index.php?leftmenu=accountancy_accountancy_report", $langs->trans("Reportings"), 1, $user->hasRight('accounting', 'comptarapport', 'lire'), '', $mainmenu, 'ca');

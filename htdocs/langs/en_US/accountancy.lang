@@ -663,3 +663,6 @@ ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE_DESC=When a supplier invoice or an expense r
 ExchangeDifference=Exchange difference
 ACCOUNTING_ACCOUNT_EXCHANGE_GAIN=Account (from the Chart of Account) for the exchange gains
 ACCOUNTING_ACCOUNT_EXCHANGE_LOSS=Account (from the Chart of Account) for the exchange losses
+InvoicesToIssue=Invoices to issue
+InvoicesToIssueDesc=Open customer orders not fully invoiced on %s, with the invoices dated until then. The amount done by then is prorated on the period of each line (from the order date to the delivery date for a line without period), and the amount already invoiced covers the start of the order first.
+LeftToInvoiceInYear=Left to invoice in %s
