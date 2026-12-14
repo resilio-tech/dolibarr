@@ -429,7 +429,7 @@ if ($result) {
 		$splitlines = array();
 		if (getDolGlobalInt('ACCOUNTING_SPLIT_AMOUNT_ACROSS_YEARS') && !empty($obj->date_start) && !empty($obj->date_end) && !accountingAccountIsExcludedFromSplit($compta_prod)) {
 			$part = ($obj->qty > 0 && $obj->qty < 1) ? (float) $obj->qty : 1.0;
-			$splitlines = accountingSplitLinesPerYear((float) $amountht, $obj->date_start, $obj->date_end, (int) substr($obj->df, 0, 4), $compta_prod, getDolGlobalString('ACCOUNTING_ACCOUNT_OUT_OF_PERIOD_INCOME', 'NotDefined'), getDolGlobalString('ACCOUNTING_ACCOUNT_DEFERRED_INCOME', 'NotDefined'), $part, (float) $obj->partbefore);
+			$splitlines = accountingSplitLinesPerYear((float) $amountht, $obj->date_start, $obj->date_end, (int) substr($obj->df, 0, 4), $compta_prod, getDolGlobalString('ACCOUNTING_ACCOUNT_OUT_OF_PERIOD_INCOME', 'NotDefined'), getDolGlobalString('ACCOUNTING_ACCOUNT_DEFERRED_INCOME', 'NotDefined'), (string) $obj->description, $part, (float) $obj->partbefore);
 		}
 		if (empty($splitlines)) {
 			if (!isset($tabht[$obj->rowid][$compta_prod])) {

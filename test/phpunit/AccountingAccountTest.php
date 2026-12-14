@@ -306,21 +306,26 @@ class AccountingAccountTest extends CommonClassTest
 		global $langs;
 		$langs->load('accountancy');
 
-		$this->assertSame(array(), accountingSplitLinesPerYear(1200, '2026-02-01', '2026-11-30', 2026, '706', '7718', '487'));
+		$this->assertSame(array(), accountingSplitLinesPerYear(1200, '2026-02-01', '2026-11-30', 2026, '706', '7718', '487', 'Subscription'));
 
 		$this->assertSame(array(
-			array('account' => '7718', 'subledger' => '706-2025', 'subledgeraccount' => '706', 'label' => '2025: 184 days (25.21 %)', 'amount' => 252.05),
-			array('account' => '706', 'subledger' => '', 'subledgeraccount' => '', 'label' => '2026: 365 days (50 %)', 'amount' => 500.0),
-			array('account' => '487', 'subledger' => '706-2027', 'subledgeraccount' => '706', 'label' => '2027: 181 days (24.79 %)', 'amount' => 247.95),
-		), accountingSplitLinesPerYear(1000, '2025-07-01', '2027-06-30', 2026, '706', '7718', '487'));
+			array('account' => '7718', 'subledger' => '706-2025', 'subledgeraccount' => '706', 'label' => 'Subscription July to June - 2025: 184 days (25.21 %)', 'amount' => 252.05),
+			array('account' => '706', 'subledger' => '', 'subledgeraccount' => '', 'label' => 'Subscription July to June - 2026: 365 days (50 %)', 'amount' => 500.0),
+			array('account' => '487', 'subledger' => '706-2027', 'subledgeraccount' => '706', 'label' => 'Subscription July to June - 2027: 181 days (24.79 %)', 'amount' => 247.95),
+		), accountingSplitLinesPerYear(1000, '2025-07-01', '2027-06-30', 2026, '706', '7718', '487', "<b>Subscription</b>\nJuly to June"));
 
-		$result = accountingSplitLinesPerYear(1200, '2027-01-01', '2027-12-31', 2026, '706', '7718', '487');
+		$result = accountingSplitLinesPerYear(1200, '2027-01-01', '2027-12-31', 2026, '706', '7718', '487', '');
 		$this->assertSame(array(array('account' => '487', 'subledger' => '706-2027', 'subledgeraccount' => '706', 'label' => '2027: 365 days (100 %)', 'amount' => 1200.0)), $result);
 
 		$this->assertSame(array(
 			array('account' => '7718', 'subledger' => '706-2026', 'subledgeraccount' => '706', 'label' => '2026: 1 days (1.1 %)', 'amount' => 10.99),
 			array('account' => '706', 'subledger' => '', 'subledgeraccount' => '', 'label' => '2027: 90 days (98.9 %)', 'amount' => 989.01),
-		), accountingSplitLinesPerYear(1000, '2026-10-01', '2027-03-31', 2027, '706', '7718', '487', 0.5, 0.5));
+		), accountingSplitLinesPerYear(1000, '2026-10-01', '2027-03-31', 2027, '706', '7718', '487', '', 0.5, 0.5));
+
+		$hosting = accountingSplitLinesPerYear(500, '2026-03-07', '2029-03-06', 2026, '6570', '6900', '1300', 'Hosting');
+		$domain = accountingSplitLinesPerYear(100, '2026-03-30', '2029-03-29', 2026, '6570', '6900', '1300', 'Domain');
+		$this->assertSame('Hosting - 2027: 365 days (33.3 %)', $hosting[1]['label']);
+		$this->assertSame('Domain - 2027: 365 days (33.3 %)', $domain[1]['label']);
 	}
 
 	/**

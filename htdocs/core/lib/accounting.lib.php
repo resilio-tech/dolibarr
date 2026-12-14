@@ -590,7 +590,7 @@ function accountingSplitAmountPerYear(float $amount, string $datestart, string $
 }
 
 /**
- * Return the accounting lines of an invoice line whose service period overlaps several years, one per year with the year, days and percentage as label.
+ * Return the accounting lines of an invoice line whose service period overlaps several years, one per year with the line description, year, days and percentage as label.
  * The share of the document year stays on the account of the line, the shares of other years go to the given accounts with the account of the line and the year as subledger account (e.g. 6570-2028).
  *
  * @param	float	$amount					Amount of the invoice line
@@ -600,20 +600,25 @@ function accountingSplitAmountPerYear(float $amount, string $datestart, string $
  * @param	string	$account				Account of the invoice line
  * @param	string	$previousyearsaccount	Account of the shares of previous years
  * @param	string	$nextyearsaccount		Account of the shares of next years
+ * @param	string	$description			Description of the invoice line
  * @param	float	$part					Part of the period billed by the invoice line (0.5 for half of it)
  * @param	float	$partbefore				Part of the period already billed by previous invoices
  * @return	list<array{account:string,subledger:string,subledgeraccount:string,label:string,amount:float}>	Empty when the whole period is within the document year
  */
-function accountingSplitLinesPerYear(float $amount, string $datestart, string $dateend, int $docyear, string $account, string $previousyearsaccount, string $nextyearsaccount, float $part = 1, float $partbefore = 0): array
+function accountingSplitLinesPerYear(float $amount, string $datestart, string $dateend, int $docyear, string $account, string $previousyearsaccount, string $nextyearsaccount, string $description, float $part = 1, float $partbefore = 0): array
 {
 	global $langs;
 
+	$description = dol_trunc(dol_string_nohtmltag($description, 1), 64, 'right', 'UTF-8', 1);
 	$lines = array();
 	foreach (accountingSplitAmountPerYear($amount, $datestart, $dateend, $docyear, $part, $partbefore) as $year => $share) {
 		if ($share['amount'] == 0) {
 			continue;
 		}
 		$label = $langs->transnoentities('AccrualShare', (string) $year, (string) $share['days'], (string) $share['percent']);
+		if ($description !== '') {
+			$label = $description.' - '.$label;
+		}
 		if ($year == $docyear) {
 			$lines[] = array('account' => $account, 'subledger' => '', 'subledgeraccount' => '', 'label' => $label, 'amount' => $share['amount']);
 		} else {
