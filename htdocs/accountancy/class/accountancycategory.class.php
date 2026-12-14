@@ -429,6 +429,52 @@ class AccountancyCategory // extends CommonObject
 
 
 	/**
+	 * SQL request listing the groups of the current entity in the setup, as the reports use them.
+	 *
+	 * @return	string
+	 */
+	public function getSetupListSql(): string
+	{
+		global $conf;
+
+		$sql = "SELECT a.rowid as rowid, a.code as code, a.label, a.range_account, a.category_type, a.formula, a.position as position, a.fk_report, a.fk_country as country_id, c.code as country_code, c.label as country, a.active";
+		$sql .= " FROM ".$this->db->prefix().$this->table_element." as a, ".$this->db->prefix()."c_country as c";
+		$sql .= " WHERE a.fk_country = c.rowid AND c.active = 1 AND a.entity = ".((int) $conf->entity);
+
+		return $sql;
+	}
+
+	/**
+	 * Update the setup fields of a group of the current entity, which keeps its entity.
+	 *
+	 * @param	int						$rowid		Id of the group
+	 * @param	array<string,string>	$values		New values, by field name
+	 * @return	int									Return integer <0 if KO, >0 if OK
+	 */
+	public function updateSetupFields(int $rowid, array $values): int
+	{
+		global $conf;
+
+		$sqlSet = array();
+		foreach ($values as $field => $value) {
+			$sqlSet[] = $this->db->sanitize($field)." = '".$this->db->escape($value)."'";
+		}
+
+		$sql = "UPDATE ".$this->db->prefix().$this->table_element;
+		$sql .= " SET ".implode(", ", $sqlSet);
+		$sql .= " WHERE rowid = ".((int) $rowid);
+		$sql .= " AND entity = ".((int) $conf->entity);
+
+		dol_syslog(get_class($this)."::updateSetupFields", LOG_DEBUG);
+		if (!$this->db->query($sql)) {
+			$this->error = $this->db->lasterror();
+			return -1;
+		}
+
+		return 1;
+	}
+
+	/**
 	 * Function to select into ->lines_display all accounting accounts for a given custom accounting group
 	 *
 	 * @param 	int 	$id 	Id
