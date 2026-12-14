@@ -147,7 +147,7 @@ if (getDolGlobalInt('ACCOUNTING_SPLIT_AMOUNT_ACROSS_YEARS')) {
 	$sql .= " AND COALESCE(fdb.fk_product, 0) = COALESCE(fd.fk_product, 0) AND fdb.date_start = fd.date_start AND fdb.date_end = fd.date_end AND fdb.qty > 0 AND fdb.qty < 1";
 	$sql .= " AND (fb.datef < f.datef OR (fb.datef = f.datef AND fb.rowid < f.rowid))) as partbefore,";
 }
-$sql .= " p.default_vat_code AS product_buy_default_vat_code, p.tva_tx as product_buy_vat, p.localtax1_tx as product_buy_localvat1, p.localtax2_tx as product_buy_localvat2,";
+$sql .= " p.ref as pref, p.label as plabel, p.default_vat_code AS product_buy_default_vat_code, p.tva_tx as product_buy_vat, p.localtax1_tx as product_buy_localvat1, p.localtax2_tx as product_buy_localvat2,";
 $sql .= " co.code as country_code, co.label as country_label,";
 $sql .= " s.rowid as socid, s.nom as name, s.fournisseur, s.code_client, s.code_fournisseur, s.fk_pays,";
 if (getDolGlobalString('MAIN_COMPANY_PERENTITY_SHARED')) {
@@ -382,7 +382,11 @@ if ($result) {
 		$splitlines = array();
 		if (getDolGlobalInt('ACCOUNTING_SPLIT_AMOUNT_ACROSS_YEARS') && !empty($obj->date_start) && !empty($obj->date_end) && !accountingAccountIsExcludedFromSplit($compta_prod)) {
 			$part = ($obj->qty > 0 && $obj->qty < 1) ? (float) $obj->qty : 1.0;
-			$splitlines = accountingSplitLinesPerYear((float) $amountht, $obj->date_start, $obj->date_end, (int) substr($obj->df, 0, 4), $compta_prod, getDolGlobalString('ACCOUNTING_ACCOUNT_OUT_OF_PERIOD_EXPENSE', 'NotDefined'), getDolGlobalString('ACCOUNTING_ACCOUNT_PREPAID_EXPENSE', 'NotDefined'), $part, (float) $obj->partbefore);
+			$linedescription = (string) $obj->description;
+			if ($linedescription === '' && !empty($obj->pref)) {
+				$linedescription = $obj->pref.' - '.$obj->plabel;
+			}
+			$splitlines = accountingSplitLinesPerYear((float) $amountht, $obj->date_start, $obj->date_end, (int) substr($obj->df, 0, 4), $compta_prod, getDolGlobalString('ACCOUNTING_ACCOUNT_OUT_OF_PERIOD_EXPENSE', 'NotDefined'), getDolGlobalString('ACCOUNTING_ACCOUNT_PREPAID_EXPENSE', 'NotDefined'), $linedescription, $part, (float) $obj->partbefore);
 		}
 		if (empty($splitlines)) {
 			if (!isset($tabht[$obj->rowid][$compta_prod])) {
@@ -1379,7 +1383,7 @@ if (empty($action) || $action == 'view') {
 			print "</td>";
 			// Subledger account
 			print "<td>".$splitline['subledger']."</td>";
-			print "<td>".$bookkeepingstatic->accountingLabelForOperation($companystatic->getNomUrl(0, 'supplier'), $invoicestatic->ref_supplier, $accountingaccount->label.' - '.$splitline['label'], 1)."</td>";
+			print "<td>".$bookkeepingstatic->accountingLabelForOperation($companystatic->getNomUrl(0, 'supplier'), $invoicestatic->ref_supplier, $accountingaccount->label.' - '.dol_escape_htmltag($splitline['label']), 1)."</td>";
 			print '<td class="right nowraponall amount">'.($mt >= 0 ? price($mt) : '')."</td>";
 			print '<td class="right nowraponall amount">'.($mt < 0 ? price(-$mt) : '')."</td>";
 			print "</tr>";
