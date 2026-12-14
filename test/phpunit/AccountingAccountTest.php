@@ -502,4 +502,29 @@ class AccountingAccountTest extends CommonClassTest
 		$this->assertSame(array('3200' => 33.33, '3400' => 66.67), accountingProrateAmountOnAccounts(100, array('3200' => 100, '3400' => 200)));
 		$this->assertSame(array('3200' => 33.33, '3400' => 33.33, '3600' => 33.34), accountingProrateAmountOnAccounts(100, array('3200' => 1, '3400' => 1, '3600' => 1)));
 	}
+
+	/**
+	 * testAccountingVatReverseChargeIsBooked
+	 *
+	 * @return	void
+	 */
+	public function testAccountingVatReverseChargeIsBooked()
+	{
+		global $conf, $mysoc;
+
+		$savcountrycode = $mysoc->country_code;
+
+		$mysoc->country_code = 'FR';
+		$this->assertTrue(accountingVatReverseChargeIsBooked(1));
+		$this->assertFalse(accountingVatReverseChargeIsBooked(0));
+
+		$mysoc->country_code = 'CH';
+		$this->assertFalse(accountingVatReverseChargeIsBooked(1));
+		$conf->global->ACCOUNTING_FORCE_ENABLE_VAT_REVERSE_CHARGE = 1;
+		$this->assertTrue(accountingVatReverseChargeIsBooked(1));
+		$this->assertFalse(accountingVatReverseChargeIsBooked(0));
+
+		unset($conf->global->ACCOUNTING_FORCE_ENABLE_VAT_REVERSE_CHARGE);
+		$mysoc->country_code = $savcountrycode;
+	}
 }
