@@ -455,13 +455,13 @@ class AccountancyCategory // extends CommonObject
 	{
 		global $conf;
 
-		$assignments = array();
+		$sqlSet = array();
 		foreach ($values as $field => $value) {
-			$assignments[] = $this->db->sanitize($field)." = '".$this->db->escape($value)."'";
+			$sqlSet[] = $this->db->sanitize($field)." = '".$this->db->escape($value)."'";
 		}
 
 		$sql = "UPDATE ".$this->db->prefix().$this->table_element;
-		$sql .= " SET ".implode(", ", $assignments);
+		$sql .= " SET ".implode(", ", $sqlSet);
 		$sql .= " WHERE rowid = ".((int) $rowid);
 		$sql .= " AND entity = ".((int) $conf->entity);
 

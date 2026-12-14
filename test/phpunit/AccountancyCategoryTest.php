@@ -60,7 +60,7 @@ class AccountancyCategoryTest extends CommonClassTest
 		$sql .= " VALUES (".$entity.", '".$db->escape($code)."', 'Research', '7', '', 10, 1, 1)";
 		$this->assertNotFalse($db->query($sql));
 
-		return $db->last_insert_id($db->prefix()."c_accounting_category");
+		return (int) $db->last_insert_id($db->prefix()."c_accounting_category");
 	}
 
 	/**
