@@ -653,7 +653,7 @@ function accountingAmountDoneByEndOfYear(float $amount, string $datestart, strin
 }
 
 /**
- * Return the amounts of an order left to invoice for a year and for the years after, the amount already invoiced covering the start of the order first.
+ * Return the amounts of an order left to invoice for a year and for the years after, the amount already invoiced covering the start of the order first, a negative invoiced amount counting as nothing invoiced.
  *
  * @param	float	$total		Total of the order
  * @param	float	$done		Part of the total done by the end of the year
@@ -662,6 +662,7 @@ function accountingAmountDoneByEndOfYear(float $amount, string $datestart, strin
  */
 function accountingOrderAmountsLeftToInvoice(float $total, float $done, float $invoiced): array
 {
+	$invoiced = max(0.0, $invoiced);
 	$year = max(0.0, (float) price2num($done - $invoiced, 'MT'));
 
 	return array('year' => $year, 'next' => max(0.0, (float) price2num($total - $invoiced - $year, 'MT')));
@@ -687,4 +688,233 @@ function accountingProrateAmountOnAccounts(float $amount, array $weights): array
 	$parts[$lastaccount] = (float) price2num($parts[$lastaccount] + $rest, 'MT');
 
 	return $parts;
+}
+
+/**
+ * Return the SQL selecting the ids of the invoices linked to an order, in either direction of the links.
+ *
+ * @param	DoliDB	$db				Database handler
+ * @param	string	$orderidsql		SQL expression of the order id
+ * @return	string
+ */
+function accountingOrderLinkedInvoicesSql(DoliDB $db, string $orderidsql): string
+{
+	$sql = "SELECT ee.fk_target FROM ".$db->prefix()."element_element as ee WHERE ee.sourcetype = 'commande' AND ee.fk_source = ".$orderidsql." AND ee.targettype = 'facture'";
+	$sql .= " UNION SELECT ee.fk_source FROM ".$db->prefix()."element_element as ee WHERE ee.sourcetype = 'facture' AND ee.targettype = 'commande' AND ee.fk_target = ".$orderidsql;
+
+	return $sql;
+}
+
+/**
+ * Return the sales amount of an order invoiced until the end of a year, credit notes included, an invoice linked to several orders being split on them prorated on their totals.
+ * Deposits are left out when they are booked on a deposit account, as they are no sale.
+ *
+ * @param	DoliDB	$db				Database handler
+ * @param	int		$orderid		Order id
+ * @param	float	$ordertotal		Total of the order
+ * @param	string	$amountfield	Field of the amounts, total_ht or multicurrency_total_ht
+ * @param	string	$endofyear		End of the year (YYYY-12-31)
+ * @return	?float					Null on SQL error
+ */
+function accountingOrderInvoicedAmount(DoliDB $db, int $orderid, float $ordertotal, string $amountfield, string $endofyear): ?float
+{
+	$linkedinvoices = array();
+	$resql = $db->query(accountingOrderLinkedInvoicesSql($db, (string) $orderid));
+	if (!$resql) {
+		return null;
+	}
+	while ($obj = $db->fetch_object($resql)) {
+		$linkedinvoices[] = (int) $obj->fk_target;
+	}
+	if (empty($linkedinvoices)) {
+		return 0.0;
+	}
+
+	$orderstotal = array();
+	$sql = "SELECT l.fk_invoice, SUM(c.".$amountfield.") as total";
+	$sql .= " FROM (SELECT ee.fk_source as fk_order, ee.fk_target as fk_invoice FROM ".$db->prefix()."element_element as ee";
+	$sql .= " WHERE ee.sourcetype = 'commande' AND ee.targettype = 'facture' AND ee.fk_target IN (".$db->sanitize(implode(',', $linkedinvoices)).")";
+	$sql .= " UNION SELECT ee.fk_target, ee.fk_source FROM ".$db->prefix()."element_element as ee";
+	$sql .= " WHERE ee.sourcetype = 'facture' AND ee.targettype = 'commande' AND ee.fk_source IN (".$db->sanitize(implode(',', $linkedinvoices)).")) as l";
+	$sql .= " JOIN ".$db->prefix()."commande as c ON c.rowid = l.fk_order";
+	$sql .= " GROUP BY l.fk_invoice";
+	$resql = $db->query($sql);
+	if (!$resql) {
+		return null;
+	}
+	while ($obj = $db->fetch_object($resql)) {
+		$orderstotal[(int) $obj->fk_invoice] = (float) $obj->total;
+	}
+
+	$sql = "SELECT f.rowid, f.fk_facture_source, SUM(fd.".$amountfield.") as amount";
+	$sql .= " FROM ".$db->prefix()."facture as f";
+	$sql .= " JOIN ".$db->prefix()."facturedet as fd ON fd.fk_facture = f.rowid";
+	$sql .= " LEFT JOIN ".$db->prefix()."facture as fs ON fs.rowid = f.fk_facture_source";
+	$sql .= " WHERE (f.rowid IN (".$db->sanitize(implode(',', $linkedinvoices)).") OR (f.type = ".Facture::TYPE_CREDIT_NOTE." AND f.fk_facture_source IN (".$db->sanitize(implode(',', $linkedinvoices)).")))";
+	$sql .= " AND f.fk_statut IN (".Facture::STATUS_VALIDATED.", ".Facture::STATUS_CLOSED.") AND f.datef <= '".$db->escape($endofyear)."'";
+	if (getDolGlobalInt('ACCOUNTING_ACCOUNT_CUSTOMER_DEPOSIT') > 0) {
+		$sql .= " AND f.type <> ".Facture::TYPE_DEPOSIT." AND (fs.type IS NULL OR fs.type <> ".Facture::TYPE_DEPOSIT.")";
+		$sql .= " AND (fd.description IS NULL OR fd.description <> '(DEPOSIT)')";
+	}
+	$sql .= " GROUP BY f.rowid, f.fk_facture_source";
+	$resql = $db->query($sql);
+	if (!$resql) {
+		return null;
+	}
+	$invoiced = 0.0;
+	while ($obj = $db->fetch_object($resql)) {
+		$invoiceid = (in_array((int) $obj->rowid, $linkedinvoices) ? (int) $obj->rowid : (int) $obj->fk_facture_source);
+		$invoiced += (float) $obj->amount * $ordertotal / $orderstotal[$invoiceid];
+	}
+
+	return (float) price2num($invoiced, 'MT');
+}
+
+/**
+ * Return the rate of a currency on the last day of a year, the last one known by then, or 0 when there is none.
+ *
+ * @param	DoliDB	$db		Database handler
+ * @param	string	$code	Currency code
+ * @param	int		$year	Year
+ * @return	?float			Null on SQL error
+ */
+function accountingCurrencyRateAtEndOfYear(DoliDB $db, string $code, int $year): ?float
+{
+	$sql = "SELECT mr.rate FROM ".$db->prefix()."multicurrency_rate as mr";
+	$sql .= " JOIN ".$db->prefix()."multicurrency as m ON m.rowid = mr.fk_multicurrency";
+	$sql .= " WHERE m.code = '".$db->escape($code)."' AND m.entity IN (".getEntity('multicurrency').")";
+	$sql .= " AND mr.date_sync <= '".$db->escape($year.'-12-31 23:59:59')."'";
+	$sql .= " ORDER BY mr.date_sync DESC";
+	$sql .= $db->plimit(1);
+	$resql = $db->query($sql);
+	if (!$resql) {
+		return null;
+	}
+	$obj = $db->fetch_object($resql);
+
+	return ($obj ? (float) $obj->rate : 0.0);
+}
+
+/**
+ * Return the open customer orders not fully invoiced at the end of a year, with the amounts invoiced by then, left to invoice in the year and left after it, and the sales accounts to credit with the amount of the year.
+ * Amounts are in the company currency, converted at the rate of the end of the year (or the rate of the order when none is known) for an order in another currency.
+ *
+ * @param	DoliDB	$db		Database handler
+ * @param	int		$year	Year
+ * @return	list<array{id:int,ref:string,socid:int,name:string,date_order:string,date_delivery:?string,total:float,invoiced:float,year:float,next:float,credits:array<string,float>}>|int<-1,-1>	-1 on SQL error
+ */
+function accountingOrdersLeftToInvoice(DoliDB $db, int $year)
+{
+	global $conf, $mysoc;
+
+	require_once DOL_DOCUMENT_ROOT.'/accountancy/class/accountingaccount.class.php';
+	require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
+	require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
+	require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
+	require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
+
+	$endofyear = $year.'-12-31';
+	$amountfield = (isModEnabled('multicurrency') ? 'multicurrency_total_ht' : 'total_ht');
+	$productalias = (getDolGlobalString('MAIN_PRODUCT_PERENTITY_SHARED') ? 'ppe' : 'p');
+	$companyalias = (getDolGlobalString('MAIN_COMPANY_PERENTITY_SHARED') ? 'spe' : 's');
+
+	$sql = "SELECT c.rowid, c.ref, c.date_commande, c.date_livraison, c.".$amountfield." as total, c.multicurrency_code, c.multicurrency_tx,";
+	$sql .= " s.rowid as socid, s.nom as name, s.tva_intra, co.code as country_code, ".$companyalias.".accountancy_code_sell as company_code_sell";
+	$sql .= " FROM ".$db->prefix()."commande as c";
+	$sql .= " JOIN ".$db->prefix()."societe as s ON s.rowid = c.fk_soc";
+	if (getDolGlobalString('MAIN_COMPANY_PERENTITY_SHARED')) {
+		$sql .= " LEFT JOIN ".$db->prefix()."societe_perentity as spe ON spe.fk_soc = s.rowid AND spe.entity = ".((int) $conf->entity);
+	}
+	$sql .= " LEFT JOIN ".$db->prefix()."c_country as co ON co.rowid = s.fk_pays";
+	$sql .= " WHERE c.entity IN (".getEntity('commande', 0).")";
+	$sql .= " AND c.fk_statut IN (".Commande::STATUS_VALIDATED.", ".Commande::STATUS_SHIPMENTONPROCESS.", ".Commande::STATUS_CLOSED.")";
+	$sql .= " AND c.date_commande <= '".$db->escape($endofyear)."' AND c.".$amountfield." > 0";
+	$sql .= " AND (c.facture = 0 OR EXISTS (SELECT f.rowid FROM ".$db->prefix()."facture as f WHERE f.rowid IN (".accountingOrderLinkedInvoicesSql($db, 'c.rowid').") AND f.datef > '".$db->escape($endofyear)."'))";
+	$sql .= " ORDER BY c.date_commande, c.ref";
+	$resql = $db->query($sql);
+	if (!$resql) {
+		return -1;
+	}
+	$orders = array();
+	while ($obj = $db->fetch_object($resql)) {
+		$orders[] = $obj;
+	}
+
+	$accountingaccount = new AccountingAccount($db);
+	$buyer = new Societe($db);
+	$invoice = new Facture($db);
+	$invoice->type = Facture::TYPE_STANDARD;
+	$invoiceline = new FactureLigne($db);
+	$rates = array();
+	$rows = array();
+	foreach ($orders as $order) {
+		$total = (float) $order->total;
+		$invoiced = accountingOrderInvoicedAmount($db, (int) $order->rowid, $total, $amountfield, $endofyear);
+		if ($invoiced === null) {
+			return -1;
+		}
+		if ($total - $invoiced <= 0) {
+			continue;
+		}
+
+		$buyer->country_code = (string) $order->country_code;
+		$buyer->tva_intra = (string) $order->tva_intra;
+		$buyer->code_compta_product = (string) $order->company_code_sell;
+
+		$doneperaccount = array();
+		$sql = "SELECT cd.".$amountfield." as total, cd.date_start, cd.date_end, cd.product_type, cd.tva_tx,";
+		$sql .= " ".$productalias.".accountancy_code_sell, ".$productalias.".accountancy_code_sell_intra, ".$productalias.".accountancy_code_sell_export";
+		$sql .= " FROM ".$db->prefix()."commandedet as cd";
+		$sql .= " LEFT JOIN ".$db->prefix()."product as p ON p.rowid = cd.fk_product";
+		if (getDolGlobalString('MAIN_PRODUCT_PERENTITY_SHARED')) {
+			$sql .= " LEFT JOIN ".$db->prefix()."product_perentity as ppe ON ppe.fk_product = p.rowid AND ppe.entity = ".((int) $conf->entity);
+		}
+		$sql .= " WHERE cd.fk_commande = ".((int) $order->rowid)." AND cd.special_code <> 3";
+		$resql = $db->query($sql);
+		if (!$resql) {
+			return -1;
+		}
+		while ($line = $db->fetch_object($resql)) {
+			$product = new Product($db);
+			$product->accountancy_code_sell = (string) $line->accountancy_code_sell;
+			$product->accountancy_code_sell_intra = (string) $line->accountancy_code_sell_intra;
+			$product->accountancy_code_sell_export = (string) $line->accountancy_code_sell_export;
+			$invoiceline->product_type = (int) $line->product_type;
+			$invoiceline->tva_tx = (float) $line->tva_tx;
+			$codes = $accountingaccount->getAccountingCodeToBind($buyer, $mysoc, $product, $invoice, $invoiceline, array('dom' => 0, 'intra' => 0, 'export' => 0, 'thirdparty' => 0), 'customer');
+			$account = (is_array($codes) ? (string) ($codes['code_t'] ?: ($codes['code_p'] ?: $codes['code_l'])) : '');
+
+			$datestart = $line->date_start ?: $order->date_commande;
+			$dateend = $line->date_end ?: ($order->date_livraison ?: $datestart);
+			$doneperaccount[$account] = ($doneperaccount[$account] ?? 0.0) + accountingAmountDoneByEndOfYear((float) $line->total, $datestart, $dateend, $year);
+		}
+
+		$rate = 1.0;
+		if ($amountfield == 'multicurrency_total_ht' && $order->multicurrency_code != $conf->currency) {
+			if (!isset($rates[$order->multicurrency_code])) {
+				$rates[$order->multicurrency_code] = accountingCurrencyRateAtEndOfYear($db, $order->multicurrency_code, $year);
+				if ($rates[$order->multicurrency_code] === null) {
+					return -1;
+				}
+			}
+			$rate = ($rates[$order->multicurrency_code] ?: (float) $order->multicurrency_tx);
+		}
+
+		$lefttoinvoice = accountingOrderAmountsLeftToInvoice((float) price2num($total / $rate, 'MT'), (float) price2num(array_sum($doneperaccount) / $rate, 'MT'), (float) price2num($invoiced / $rate, 'MT'));
+		$rows[] = array(
+			'id' => (int) $order->rowid,
+			'ref' => $order->ref,
+			'socid' => (int) $order->socid,
+			'name' => $order->name,
+			'date_order' => $order->date_commande,
+			'date_delivery' => $order->date_livraison,
+			'total' => (float) price2num($total / $rate, 'MT'),
+			'invoiced' => (float) price2num($invoiced / $rate, 'MT'),
+			'year' => $lefttoinvoice['year'],
+			'next' => $lefttoinvoice['next'],
+			'credits' => ($lefttoinvoice['year'] > 0 ? accountingProrateAmountOnAccounts($lefttoinvoice['year'], $doneperaccount) : array()),
+		);
+	}
+
+	return $rows;
 }
