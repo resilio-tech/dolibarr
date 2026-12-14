@@ -666,3 +666,25 @@ function accountingOrderAmountsLeftToInvoice(float $total, float $done, float $i
 
 	return array('year' => $year, 'next' => max(0.0, (float) price2num($total - $invoiced - $year, 'MT')));
 }
+
+/**
+ * Split an amount on accounts prorated on a weight per account, the last account taking the rounding difference so the parts always sum to the amount.
+ *
+ * @param	float				$amount		Amount to split
+ * @param	array<string,float>	$weights	Weight per account, with a positive sum
+ * @return	array<string,float>
+ */
+function accountingProrateAmountOnAccounts(float $amount, array $weights): array
+{
+	$totalweight = array_sum($weights);
+	$parts = array();
+	$rest = $amount;
+	foreach ($weights as $account => $weight) {
+		$parts[$account] = (float) price2num($amount * $weight / $totalweight, 'MT');
+		$rest -= $parts[$account];
+	}
+	$lastaccount = array_key_last($parts);
+	$parts[$lastaccount] = (float) price2num($parts[$lastaccount] + $rest, 'MT');
+
+	return $parts;
+}

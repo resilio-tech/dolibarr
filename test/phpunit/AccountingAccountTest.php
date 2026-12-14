@@ -349,4 +349,16 @@ class AccountingAccountTest extends CommonClassTest
 		$this->assertSame(array('year' => 0.0, 'next' => 400.0), accountingOrderAmountsLeftToInvoice(1000, 505.49, 600));
 		$this->assertSame(array('year' => 0.0, 'next' => 0.0), accountingOrderAmountsLeftToInvoice(1000, 1000, 1000));
 	}
+
+	/**
+	 * testAccountingProrateAmountOnAccounts
+	 *
+	 * @return	void
+	 */
+	public function testAccountingProrateAmountOnAccounts()
+	{
+		$this->assertSame(array('3200' => 100.0), accountingProrateAmountOnAccounts(100, array('3200' => 505.49)));
+		$this->assertSame(array('3200' => 33.33, '3400' => 66.67), accountingProrateAmountOnAccounts(100, array('3200' => 100, '3400' => 200)));
+		$this->assertSame(array('3200' => 33.33, '3400' => 33.33, '3600' => 33.34), accountingProrateAmountOnAccounts(100, array('3200' => 1, '3400' => 1, '3600' => 1)));
+	}
 }

@@ -666,3 +666,5 @@ ACCOUNTING_ACCOUNT_EXCHANGE_LOSS=Account (from the Chart of Account) for the exc
 InvoicesToIssue=Invoices to issue
 InvoicesToIssueDesc=Open customer orders not fully invoiced on %s, with the invoices dated until then. The amount done by then is prorated on the period of each line (from the order date to the delivery date for a line without period), and the amount already invoiced covers the start of the order first.
 LeftToInvoiceInYear=Left to invoice in %s
+ACCOUNTING_ACCOUNT_INVOICES_TO_ISSUE=Account (from the Chart of Account) for the invoices to issue at the end of a year
+CreateInvoicesToIssueEntry=Create the invoices to issue entry on 31/12/%s

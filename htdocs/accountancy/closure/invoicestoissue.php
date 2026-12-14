@@ -24,9 +24,14 @@
 // Load Dolibarr environment
 require '../../main.inc.php';
 require_once DOL_DOCUMENT_ROOT.'/core/lib/accounting.lib.php';
+require_once DOL_DOCUMENT_ROOT.'/core/class/html.formaccounting.class.php';
 require_once DOL_DOCUMENT_ROOT.'/core/class/html.formother.class.php';
+require_once DOL_DOCUMENT_ROOT.'/accountancy/class/accountingaccount.class.php';
+require_once DOL_DOCUMENT_ROOT.'/accountancy/class/accountingjournal.class.php';
+require_once DOL_DOCUMENT_ROOT.'/accountancy/class/bookkeeping.class.php';
 require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
 require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
+require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php';
 require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 
 /**
@@ -39,6 +44,8 @@ require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 
 $langs->loadLangs(array("accountancy", "bills", "orders", "sendings"));
 
+$action = GETPOST('action', 'aZ09');
+$journalcode = GETPOST('code_journal', 'alpha');
 $year = GETPOSTINT('year');
 if ($year < 1000 || $year > 9999) {
 	$year = (int) dol_print_date(dol_now(), '%Y');
@@ -53,6 +60,8 @@ if ($user->socid > 0) {
 if (!$user->hasRight('accounting', 'mouvements', 'lire') || !$user->hasRight('commande', 'lire')) {
 	accessforbidden();
 }
+
+$permissiontoadd = $user->hasRight('accounting', 'mouvements', 'creer');
 
 $hookmanager->initHooks(array('accountancyinvoicestoissue'));
 
@@ -82,6 +91,7 @@ while ($obj = $db->fetch_object($resql)) {
 }
 $db->free($resql);
 
+$productaccountalias = (getDolGlobalString('MAIN_PRODUCT_PERENTITY_SHARED') ? 'ppe' : 'p');
 $rows = array();
 foreach ($orders as $order) {
 	$invoiced = (float) $order->invoiced;
@@ -89,9 +99,14 @@ foreach ($orders as $order) {
 		continue;
 	}
 
-	$done = 0.0;
-	$sqllines = "SELECT total_ht, date_start, date_end FROM ".$db->prefix()."commandedet";
-	$sqllines .= " WHERE fk_commande = ".((int) $order->rowid)." AND special_code <> 3";
+	$doneperaccount = array();
+	$sqllines = "SELECT cd.total_ht, cd.date_start, cd.date_end, cd.product_type, ".$productaccountalias.".accountancy_code_sell";
+	$sqllines .= " FROM ".$db->prefix()."commandedet as cd";
+	$sqllines .= " LEFT JOIN ".$db->prefix()."product as p ON p.rowid = cd.fk_product";
+	if (getDolGlobalString('MAIN_PRODUCT_PERENTITY_SHARED')) {
+		$sqllines .= " LEFT JOIN ".$db->prefix()."product_perentity as ppe ON ppe.fk_product = p.rowid AND ppe.entity = ".((int) $conf->entity);
+	}
+	$sqllines .= " WHERE cd.fk_commande = ".((int) $order->rowid)." AND cd.special_code <> 3";
 	$resqllines = $db->query($sqllines);
 	if (!$resqllines) {
 		dol_print_error($db);
@@ -100,11 +115,90 @@ foreach ($orders as $order) {
 	while ($line = $db->fetch_object($resqllines)) {
 		$datestart = $line->date_start ?: $order->date_commande;
 		$dateend = $line->date_end ?: ($order->date_livraison ?: $datestart);
-		$done += accountingAmountDoneByEndOfYear((float) $line->total_ht, $datestart, $dateend, $year);
+		$account = (string) $line->accountancy_code_sell;
+		if ($account === '' || $account == '-1') {
+			$account = getDolGlobalString($line->product_type == Product::TYPE_SERVICE ? 'ACCOUNTING_SERVICE_SOLD_ACCOUNT' : 'ACCOUNTING_PRODUCT_SOLD_ACCOUNT', 'NotDefined');
+		}
+		$doneperaccount[$account] = ($doneperaccount[$account] ?? 0.0) + accountingAmountDoneByEndOfYear((float) $line->total_ht, $datestart, $dateend, $year);
 	}
 	$db->free($resqllines);
 
-	$rows[] = array('order' => $order, 'invoiced' => $invoiced, 'lefttoinvoice' => accountingOrderAmountsLeftToInvoice((float) $order->total_ht, $done, $invoiced));
+	$lefttoinvoice = accountingOrderAmountsLeftToInvoice((float) $order->total_ht, array_sum($doneperaccount), $invoiced);
+	$credits = ($lefttoinvoice['year'] > 0 ? accountingProrateAmountOnAccounts($lefttoinvoice['year'], $doneperaccount) : array());
+	$rows[] = array('order' => $order, 'invoiced' => $invoiced, 'lefttoinvoice' => $lefttoinvoice, 'credits' => $credits);
+}
+
+
+/*
+ * Actions
+ */
+
+if ($action == 'createentry' && $permissiontoadd) {
+	$accountinvoicestoissue = getDolGlobalString('ACCOUNTING_ACCOUNT_INVOICES_TO_ISSUE');
+	$journal = new AccountingJournal($db);
+	$error = 0;
+	if ($accountinvoicestoissue === '' || $accountinvoicestoissue == '-1') {
+		setEventMessages($langs->trans('ErrorFieldRequired', $langs->transnoentitiesnoconv('ACCOUNTING_ACCOUNT_INVOICES_TO_ISSUE')), null, 'errors');
+		$error++;
+	}
+	if ($journal->fetch(0, $journalcode) <= 0) {
+		setEventMessages($langs->trans('ErrorFieldRequired', $langs->transnoentitiesnoconv('Journal')), null, 'errors');
+		$error++;
+	}
+
+	if (!$error) {
+		$bookkeeping = new BookKeeping($db);
+		$piecenum = (int) $bookkeeping->getNextNumMvt('_tmp');
+		$ref = $bookkeeping->getNextNumRef();
+		$accountlabels = array();
+		$accountingaccount = new AccountingAccount($db);
+
+		$db->begin();
+		foreach ($rows as $row) {
+			$lines = array(array('account' => $accountinvoicestoissue, 'debit' => $row['lefttoinvoice']['year'], 'credit' => 0.0));
+			foreach ($row['credits'] as $account => $amount) {
+				$lines[] = array('account' => (string) $account, 'debit' => 0.0, 'credit' => $amount);
+			}
+			foreach ($lines as $line) {
+				if ($line['debit'] == 0 && $line['credit'] == 0) {
+					continue;
+				}
+				if (!isset($accountlabels[$line['account']])) {
+					$accountlabels[$line['account']] = ($accountingaccount->fetch(0, $line['account'], true) > 0 ? $accountingaccount->label : '');
+				}
+				$bookkeeping = new BookKeeping($db);
+				$bookkeeping->doc_date = dol_mktime(0, 0, 0, 12, 31, $year);
+				$bookkeeping->doc_type = '';
+				$bookkeeping->doc_ref = $langs->transnoentitiesnoconv('InvoicesToIssue').' '.$year;
+				$bookkeeping->ref = $ref;
+				$bookkeeping->piece_num = $piecenum;
+				$bookkeeping->code_journal = $journal->code;
+				$bookkeeping->journal_label = $journal->label;
+				$bookkeeping->fk_doc = 0;
+				$bookkeeping->fk_docdet = 0;
+				$bookkeeping->numero_compte = $line['account'];
+				$bookkeeping->label_compte = $accountlabels[$line['account']];
+				$bookkeeping->label_operation = $row['order']->ref.' - '.$row['order']->name;
+				$bookkeeping->debit = $line['debit'];
+				$bookkeeping->credit = $line['credit'];
+				$bookkeeping->montant = $line['debit'] + $line['credit'];
+				$bookkeeping->amount = $bookkeeping->montant;
+				$bookkeeping->sens = ($line['debit'] != 0 ? 'D' : 'C');
+				if ($bookkeeping->createStd($user, 0, '_tmp') < 0) {
+					setEventMessages($bookkeeping->error, $bookkeeping->errors, 'errors');
+					$error++;
+					break 2;
+				}
+			}
+		}
+
+		if (!$error) {
+			$db->commit();
+			header('Location: '.DOL_URL_ROOT.'/accountancy/bookkeeping/card.php?piece_num='.$piecenum.'&mode=_tmp');
+			exit;
+		}
+		$db->rollback();
+	}
 }
 
 
@@ -112,6 +206,7 @@ foreach ($orders as $order) {
  * View
  */
 
+$formaccounting = new FormAccounting($db);
 $formother = new FormOther($db);
 $orderstatic = new Commande($db);
 $companystatic = new Societe($db);
@@ -179,6 +274,16 @@ if (empty($rows)) {
 
 print '</table>';
 print '</div>';
+
+if ($permissiontoadd && $totals['year'] > 0) {
+	print '<br><form method="POST" action="'.$_SERVER["PHP_SELF"].'">';
+	print '<input type="hidden" name="token" value="'.newToken().'">';
+	print '<input type="hidden" name="action" value="createentry">';
+	print '<input type="hidden" name="year" value="'.$year.'">';
+	print $langs->trans("Journal").' '.$formaccounting->select_journal($journalcode, 'code_journal', 1, 0, 1, 1);
+	print ' <input type="submit" class="button" value="'.$langs->trans("CreateInvoicesToIssueEntry", $year).'">';
+	print '</form>';
+}
 
 llxFooter();
 $db->close();
