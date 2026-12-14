@@ -2148,8 +2148,20 @@ class ExpenseReport extends CommonObject
 	 */
 	public function setMulticurrencyCode($code)
 	{
+		global $langs;
+
 		if ($this->status != self::STATUS_DRAFT) {
 			return $this->refuseCurrencyChangeOutOfDraft();
+		}
+
+		if (!getDolGlobalString('EXPENSEREPORT_ALLOW_OVERLAPPING_PERIODS')) {
+			$fuser = new User($this->db);
+			$fuser->fetch($this->fk_user_author);
+			if ($this->periodExists($fuser, $this->date_debut, $this->date_fin, $code) > 0) {
+				$langs->load('trips');
+				$this->error = $langs->trans('ErrorDoubleDeclaration');
+				return -3;
+			}
 		}
 
 		require_once DOL_DOCUMENT_ROOT.'/multicurrency/class/multicurrency.class.php';
@@ -2666,6 +2678,7 @@ class ExpenseReport extends CommonObject
 		$sql .= " AND fk_user_author = ".((int) $fuser->id);
 		$sql .= " AND (date_fin >= '".$this->db->idate($startDate)."' AND date_debut <= '".$this->db->idate($endDate)."')";
 		$sql .= " AND multicurrency_code = '".$this->db->escape($currency)."'";
+		$sql .= " AND rowid <> ".((int) $this->id);
 
 		$row = $this->db->getRow($sql);
 

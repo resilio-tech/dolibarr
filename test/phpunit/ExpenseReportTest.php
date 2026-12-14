@@ -380,9 +380,24 @@ class ExpenseReportTest extends CommonClassTest
 		$fuser->fetch($expensereport->fk_user_author);
 		$startDate = dol_mktime(0, 0, 0, 1, 15, 2000);
 		$endDate = dol_mktime(0, 0, 0, 2, 15, 2000);
-		$this->assertEquals($expensereport->id, $expensereport->periodExists($fuser, $startDate, $endDate, $conf->currency));
-		$this->assertEquals(0, $expensereport->periodExists($fuser, $startDate, $endDate, $conf->currency == 'USD' ? 'EUR' : 'USD'));
+		$otherexpensereport = new ExpenseReport($db);
+		$this->assertEquals($expensereport->id, $otherexpensereport->periodExists($fuser, $startDate, $endDate, $conf->currency));
+		$this->assertEquals(0, $otherexpensereport->periodExists($fuser, $startDate, $endDate, 'XTS'));
 
+		$otherexpensereport->initAsSpecimen();
+		$otherexpensereport->lines = array();
+		$otherexpensereport->status = 0;
+		$otherexpensereport->fk_statut = 0;
+		$otherexpensereport->date_debut = $startDate;
+		$otherexpensereport->date_fin = $endDate;
+		$otherexpensereport->multicurrency_code = 'XTS';
+		$otherexpensereport->multicurrency_tx = 2;
+		$this->assertGreaterThan(0, $otherexpensereport->create($user), (string) $otherexpensereport->error);
+		$otherexpensereport->fetch($otherexpensereport->id);
+		$this->assertLessThan(0, $otherexpensereport->setMulticurrencyCode($conf->currency), 'The currency is not changed to the one of a report on the same period');
+		$this->assertGreaterThan(0, $otherexpensereport->setMulticurrencyCode('XTS'), (string) $otherexpensereport->error);
+
+		$otherexpensereport->delete($user);
 		$expensereport->delete($user);
 	}
 
