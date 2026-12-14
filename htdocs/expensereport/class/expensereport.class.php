@@ -2653,9 +2653,10 @@ class ExpenseReport extends CommonObject
 	 * @param   User       $fuser          User
 	 * @param   integer    $startDate     Start date timestamp
 	 * @param   integer    $endDate       End date timestamp
+	 * @param   string     $currency      Currency code of the expense report
 	 * @return  int                        Return integer <0 if KO, >0 if OK
 	 */
-	public function periodExists(User $fuser, $startDate, $endDate)
+	public function periodExists(User $fuser, $startDate, $endDate, string $currency)
 	{
 		global $conf;
 
@@ -2664,6 +2665,7 @@ class ExpenseReport extends CommonObject
 		$sql .= " WHERE entity = ".((int) $conf->entity); // not shared, only for the current entity
 		$sql .= " AND fk_user_author = ".((int) $fuser->id);
 		$sql .= " AND (date_fin >= '".$this->db->idate($startDate)."' AND date_debut <= '".$this->db->idate($endDate)."')";
+		$sql .= " AND multicurrency_code = '".$this->db->escape($currency)."'";
 
 		$row = $this->db->getRow($sql);
 

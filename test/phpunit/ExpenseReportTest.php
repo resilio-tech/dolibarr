@@ -355,6 +355,38 @@ class ExpenseReportTest extends CommonClassTest
 	}
 
 	/**
+	 * testExpenseReportPeriodExistsPerCurrency
+	 *
+	 * @return	void
+	 */
+	public function testExpenseReportPeriodExistsPerCurrency()
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		$expensereport = new ExpenseReport($db);
+		$expensereport->initAsSpecimen();
+		$expensereport->lines = array();
+		$expensereport->status = 0;
+		$expensereport->fk_statut = 0;
+		$expensereport->date_debut = dol_mktime(0, 0, 0, 1, 1, 2000);
+		$expensereport->date_fin = dol_mktime(0, 0, 0, 1, 31, 2000);
+		$this->assertGreaterThan(0, $expensereport->create($user), (string) $expensereport->error);
+
+		$fuser = new User($db);
+		$fuser->fetch($expensereport->fk_user_author);
+		$startDate = dol_mktime(0, 0, 0, 1, 15, 2000);
+		$endDate = dol_mktime(0, 0, 0, 2, 15, 2000);
+		$this->assertEquals($expensereport->id, $expensereport->periodExists($fuser, $startDate, $endDate, $conf->currency));
+		$this->assertEquals(0, $expensereport->periodExists($fuser, $startDate, $endDate, $conf->currency == 'USD' ? 'EUR' : 'USD'));
+
+		$expensereport->delete($user);
+	}
+
+	/**
 	 * testExpenseReportPaymentInCurrency
 	 *
 	 * A payment settles the expense report in its currency. From an account in that currency or in the company one the bank gets the amount
