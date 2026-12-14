@@ -115,9 +115,11 @@ $tabname[32] = MAIN_DB_PREFIX."c_accounting_category";
 $tablib = array();
 $tablib[32] = "DictionaryAccountancyCategory";
 
+$accountingcategory = new AccountancyCategory($db);
+
 // Requests to extract data
 $tabsql = array();
-$tabsql[32] = "SELECT a.rowid as rowid, a.code as code, a.label, a.range_account, a.category_type, a.formula, a.position as position, a.fk_report, a.fk_country as country_id, c.code as country_code, c.label as country, a.active FROM ".MAIN_DB_PREFIX."c_accounting_category as a, ".MAIN_DB_PREFIX."c_country as c WHERE a.fk_country=c.rowid AND c.active=1 AND a.entity IN (".getEntity('c_accounting_category').")";
+$tabsql[32] = $accountingcategory->getSetupListSql();
 
 // Criteria to sort dictionaries
 $tabsqlsort = array();
@@ -155,8 +157,6 @@ $tabfieldcheck[32] = array();
 
 // Complete all arrays with entries found into modules
 complete_dictionary_with_modules($taborder, $tabname, $tablib, $tabsql, $tabsqlsort, $tabfield, $tabfieldvalue, $tabfieldinsert, $tabrowid, $tabcond, $tabhelp, $tabfieldcheck);
-
-$accountingcategory = new AccountancyCategory($db);
 
 
 /*
@@ -296,44 +296,20 @@ if (GETPOST('actionadd', 'alpha') || GETPOST('actionmodify', 'alpha')) {
 
 	// If check ok and action modify, we modify the line
 	if ($ok && GETPOST('actionmodify', 'alpha')) {
-		if ($tabrowid[$id]) {
-			$rowidcol = $tabrowid[$id];
-		} else {
-			$rowidcol = "rowid";
-		}
-
-		// Modify entry
-		$sql = "UPDATE ".$db->sanitize($tabname[$id])." SET ";
-		// Modify field values
-		if ($tabrowid[$id] && !in_array($tabrowid[$id], $listfieldmodify)) {
-			$sql .= $db->sanitize($tabrowid[$id])." = ";
-			$sql .= "'".$db->escape($rowid)."', ";
-		}
-		$i = 0;
-		foreach ($listfieldmodify as $field) {
+		$values = array();
+		foreach ($listfieldmodify as $i => $field) {
+			if ($field == 'entity') {
+				continue;
+			}
 			if ($field == 'fk_country' && GETPOST('country') > 0) {
-				$_POST[$listfieldvalue[$i]] = GETPOST('country');
-			} elseif ($field == 'entity') {
-				$_POST[$listfieldvalue[$i]] = $conf->entity;
-			}
-			if ($i) {
-				$sql .= ",";
-			}
-			$sql .= $field."=";
-			if (GETPOST($listfieldvalue[$i]) == '' && !$listfieldvalue[$i] == 'range_account') {
-				$sql .= "null"; // For range_account, we want/accept code = ''
+				$values[$field] = GETPOST('country');
 			} else {
-				$sql .= "'".$db->escape(GETPOST($listfieldvalue[$i]))."'";
+				$values[$field] = GETPOST($listfieldvalue[$i]);
 			}
-			$i++;
 		}
-		$sql .= " WHERE ".$db->sanitize($rowidcol)." = ".((int) $rowid);
 
-		dol_syslog("actionmodify", LOG_DEBUG);
-		//print $sql;
-		$resql = $db->query($sql);
-		if (!$resql) {
-			setEventMessages($db->error(), null, 'errors');
+		if ($accountingcategory->updateSetupFields((int) $rowid, $values) < 0) {
+			setEventMessages($accountingcategory->error, null, 'errors');
 		}
 	}
 }
