@@ -609,7 +609,7 @@ function accountingSplitLinesPerYear(float $amount, string $datestart, string $d
 {
 	global $langs;
 
-	$description = dol_trunc(dol_string_nohtmltag($description, 1), 64, 'right', 'UTF-8', 1);
+	$description = dol_substr(dol_string_nohtmltag($description, 1), 0, 64, 'UTF-8');
 	$lines = array();
 	foreach (accountingSplitAmountPerYear($amount, $datestart, $dateend, $docyear, $part, $partbefore) as $year => $share) {
 		if ($share['amount'] == 0) {

@@ -303,7 +303,7 @@ class AccountingAccountTest extends CommonClassTest
 	 */
 	public function testAccountingSplitLinesPerYear()
 	{
-		global $langs;
+		global $conf, $langs;
 		$langs->load('accountancy');
 
 		$this->assertSame(array(), accountingSplitLinesPerYear(1200, '2026-02-01', '2026-11-30', 2026, '706', '7718', '487', 'Subscription'));
@@ -326,6 +326,11 @@ class AccountingAccountTest extends CommonClassTest
 		$domain = accountingSplitLinesPerYear(100, '2026-03-30', '2029-03-29', 2026, '6570', '6900', '1300', 'Domain');
 		$this->assertSame('Hosting - 2027: 365 days (33.3 %)', $hosting[1]['label']);
 		$this->assertSame('Domain - 2027: 365 days (33.3 %)', $domain[1]['label']);
+
+		$conf->global->MAIN_DISABLE_TRUNC = 1;
+		$long = accountingSplitLinesPerYear(1200, '2027-01-01', '2027-12-31', 2026, '706', '7718', '487', str_repeat('a', 70));
+		unset($conf->global->MAIN_DISABLE_TRUNC);
+		$this->assertSame(str_repeat('a', 64).' - 2027: 365 days (100 %)', $long[0]['label']);
 	}
 
 	/**
