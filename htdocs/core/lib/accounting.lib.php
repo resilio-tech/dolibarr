@@ -706,8 +706,20 @@ function accountingOrderLinkedInvoicesSql(DoliDB $db, string $orderidsql): strin
 }
 
 /**
- * Return the sales amount of an order invoiced until the end of a year, credit notes included, an invoice linked to several orders being split on them prorated on their totals.
- * Deposits are left out when they are booked on a deposit account, as they are no sale.
+ * Return whether deposits are booked on a deposit account, so they are no sale.
+ *
+ * @return	bool
+ */
+function accountingDepositsOnDepositAccount(): bool
+{
+	$account = getDolGlobalString('ACCOUNTING_ACCOUNT_CUSTOMER_DEPOSIT');
+
+	return !empty($account) && $account != '-1';
+}
+
+/**
+ * Return the sales amount of an order invoiced until the end of a year, credit notes and replacement invoices included, an invoice linked to several orders being split on them prorated on their totals.
+ * Deposits are left out when they are booked on a deposit account.
  *
  * @param	DoliDB	$db				Database handler
  * @param	int		$orderid		Order id
@@ -746,17 +758,18 @@ function accountingOrderInvoicedAmount(DoliDB $db, int $orderid, float $ordertot
 		$orderstotal[(int) $obj->fk_invoice] = (float) $obj->total;
 	}
 
-	$sql = "SELECT f.rowid, f.fk_facture_source, SUM(fd.".$amountfield.") as amount";
-	$sql .= " FROM ".$db->prefix()."facture as f";
-	$sql .= " JOIN ".$db->prefix()."facturedet as fd ON fd.fk_facture = f.rowid";
-	$sql .= " LEFT JOIN ".$db->prefix()."facture as fs ON fs.rowid = f.fk_facture_source";
-	$sql .= " WHERE (f.rowid IN (".$db->sanitize(implode(',', $linkedinvoices)).") OR (f.type = ".Facture::TYPE_CREDIT_NOTE." AND f.fk_facture_source IN (".$db->sanitize(implode(',', $linkedinvoices)).")))";
-	$sql .= " AND f.fk_statut IN (".Facture::STATUS_VALIDATED.", ".Facture::STATUS_CLOSED.") AND f.datef <= '".$db->escape($endofyear)."'";
-	if (getDolGlobalInt('ACCOUNTING_ACCOUNT_CUSTOMER_DEPOSIT') > 0) {
-		$sql .= " AND f.type <> ".Facture::TYPE_DEPOSIT." AND (fs.type IS NULL OR fs.type <> ".Facture::TYPE_DEPOSIT.")";
-		$sql .= " AND (fd.description IS NULL OR fd.description <> '(DEPOSIT)')";
+	$sql = "SELECT f.rowid, f.fk_facture_source, f.".$amountfield." as amount";
+	if (accountingDepositsOnDepositAccount()) {
+		$sql .= ", (SELECT SUM(fd.".$amountfield.") FROM ".$db->prefix()."facturedet as fd WHERE fd.fk_facture = f.rowid AND fd.description = '(DEPOSIT)') as deposit";
 	}
-	$sql .= " GROUP BY f.rowid, f.fk_facture_source";
+	$sql .= " FROM ".$db->prefix()."facture as f";
+	$sql .= " LEFT JOIN ".$db->prefix()."facture as fs ON fs.rowid = f.fk_facture_source";
+	$sql .= " WHERE (f.rowid IN (".$db->sanitize(implode(',', $linkedinvoices)).") OR (f.type IN (".Facture::TYPE_REPLACEMENT.", ".Facture::TYPE_CREDIT_NOTE.") AND f.fk_facture_source IN (".$db->sanitize(implode(',', $linkedinvoices)).")))";
+	$sql .= " AND f.fk_statut > ".Facture::STATUS_DRAFT." AND f.datef <= '".$db->escape($endofyear)."'";
+	$sql .= " AND NOT (f.fk_statut = ".Facture::STATUS_ABANDONED." AND COALESCE(f.close_code, '') IN ('".$db->escape(Facture::CLOSECODE_ABANDONED)."', '".$db->escape(Facture::CLOSECODE_REPLACED)."'))";
+	if (accountingDepositsOnDepositAccount()) {
+		$sql .= " AND f.type <> ".Facture::TYPE_DEPOSIT." AND (fs.type IS NULL OR fs.type <> ".Facture::TYPE_DEPOSIT.")";
+	}
 	$resql = $db->query($sql);
 	if (!$resql) {
 		return null;
@@ -764,7 +777,7 @@ function accountingOrderInvoicedAmount(DoliDB $db, int $orderid, float $ordertot
 	$invoiced = 0.0;
 	while ($obj = $db->fetch_object($resql)) {
 		$invoiceid = (in_array((int) $obj->rowid, $linkedinvoices) ? (int) $obj->rowid : (int) $obj->fk_facture_source);
-		$invoiced += (float) $obj->amount * $ordertotal / $orderstotal[$invoiceid];
+		$invoiced += ((float) $obj->amount - (float) ($obj->deposit ?? 0)) * $ordertotal / $orderstotal[$invoiceid];
 	}
 
 	return (float) price2num($invoiced, 'MT');
@@ -848,19 +861,11 @@ function accountingOrdersLeftToInvoice(DoliDB $db, int $year)
 	$rates = array();
 	$rows = array();
 	foreach ($orders as $order) {
-		$total = (float) $order->total;
-		$invoiced = accountingOrderInvoicedAmount($db, (int) $order->rowid, $total, $amountfield, $endofyear);
-		if ($invoiced === null) {
-			return -1;
-		}
-		if ($total - $invoiced <= 0) {
-			continue;
-		}
-
 		$buyer->country_code = (string) $order->country_code;
 		$buyer->tva_intra = (string) $order->tva_intra;
 		$buyer->code_compta_product = (string) $order->company_code_sell;
 
+		$total = 0.0;
 		$doneperaccount = array();
 		$sql = "SELECT cd.".$amountfield." as total, cd.date_start, cd.date_end, cd.product_type, cd.tva_tx,";
 		$sql .= " ".$productalias.".accountancy_code_sell, ".$productalias.".accountancy_code_sell_intra, ".$productalias.".accountancy_code_sell_export";
@@ -869,12 +874,23 @@ function accountingOrdersLeftToInvoice(DoliDB $db, int $year)
 		if (getDolGlobalString('MAIN_PRODUCT_PERENTITY_SHARED')) {
 			$sql .= " LEFT JOIN ".$db->prefix()."product_perentity as ppe ON ppe.fk_product = p.rowid AND ppe.entity = ".((int) $conf->entity);
 		}
-		$sql .= " WHERE cd.fk_commande = ".((int) $order->rowid)." AND cd.special_code <> 3";
+		$sql .= " WHERE cd.fk_commande = ".((int) $order->rowid)." AND COALESCE(cd.special_code, 0) <> 3";
+		if (accountingDepositsOnDepositAccount()) {
+			$sql .= " AND (cd.description IS NULL OR cd.description <> '(DEPOSIT)')";
+		}
 		$resql = $db->query($sql);
 		if (!$resql) {
 			return -1;
 		}
 		while ($line = $db->fetch_object($resql)) {
+			$total += (float) $line->total;
+			$datestart = $line->date_start ?: $order->date_commande;
+			$dateend = $line->date_end ?: ($order->date_livraison ?: $datestart);
+			$done = accountingAmountDoneByEndOfYear((float) $line->total, $datestart, $dateend, $year);
+			if ($done == 0) {
+				continue;
+			}
+
 			$product = new Product($db);
 			$product->accountancy_code_sell = (string) $line->accountancy_code_sell;
 			$product->accountancy_code_sell_intra = (string) $line->accountancy_code_sell_intra;
@@ -883,10 +899,15 @@ function accountingOrdersLeftToInvoice(DoliDB $db, int $year)
 			$invoiceline->tva_tx = (float) $line->tva_tx;
 			$codes = $accountingaccount->getAccountingCodeToBind($buyer, $mysoc, $product, $invoice, $invoiceline, array('dom' => 0, 'intra' => 0, 'export' => 0, 'thirdparty' => 0), 'customer');
 			$account = (is_array($codes) ? (string) ($codes['code_t'] ?: ($codes['code_p'] ?: $codes['code_l'])) : '');
+			$doneperaccount[$account] = ($doneperaccount[$account] ?? 0.0) + $done;
+		}
 
-			$datestart = $line->date_start ?: $order->date_commande;
-			$dateend = $line->date_end ?: ($order->date_livraison ?: $datestart);
-			$doneperaccount[$account] = ($doneperaccount[$account] ?? 0.0) + accountingAmountDoneByEndOfYear((float) $line->total, $datestart, $dateend, $year);
+		$invoiced = accountingOrderInvoicedAmount($db, (int) $order->rowid, (float) $order->total, $amountfield, $endofyear);
+		if ($invoiced === null) {
+			return -1;
+		}
+		if ($total - $invoiced <= 0) {
+			continue;
 		}
 
 		$rate = 1.0;

@@ -98,7 +98,7 @@ if ($action == 'addentry' && $permissiontoadd) {
 	}
 
 	$journal = new AccountingJournal($db);
-	if ($journal->fetch(0, $journalcode) <= 0) {
+	if ($journal->fetch(0, $journalcode) <= 0 || $journal->nature != 1) {
 		setEventMessages($langs->trans('ErrorFieldRequired', $langs->transnoentitiesnoconv('Journal')), null, 'errors');
 		$error++;
 	}

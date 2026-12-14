@@ -360,8 +360,11 @@ class AccountingAccountTest extends CommonClassTest
 	{
 		global $conf, $db, $mysoc;
 		$conf = $this->savconf;
+		$savedmodules = $conf->modules;
+		$savedglobal = clone $conf->global;
 		$conf->modules['multicurrency'] = 'multicurrency';
 		$conf->global->ACCOUNTING_SERVICE_SOLD_ACCOUNT = '3400';
+		$conf->global->ACCOUNTING_SERVICE_SOLD_EXPORT_ACCOUNT = '3410';
 		$conf->global->ACCOUNTING_PRODUCT_SOLD_ACCOUNT = '3200';
 		$conf->global->ACCOUNTING_ACCOUNT_CUSTOMER_DEPOSIT = '1';
 		$conf->global->ACCOUNTANCY_USE_PRODUCT_ACCOUNT_ON_THIRDPARTY = '';
@@ -372,60 +375,80 @@ class AccountingAccountTest extends CommonClassTest
 			$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
 			return $db->last_insert_id($db->prefix().$table);
 		};
-		$order = function (string $ref, float $total, string $currency, float $rate, string $date, int $billed) use ($insert, &$socid): int {
+		$customer = function (string $countrycode) use ($insert, $db): int {
+			$resql = $db->query("SELECT rowid FROM ".$db->prefix()."c_country WHERE code = '".$db->escape($countrycode)."'");
+			return $insert('societe', array('nom' => 'Invoices to issue '.$countrycode, 'entity' => 1, 'fk_pays' => (int) $db->fetch_object($resql)->rowid));
+		};
+		$order = function (int $socid, string $ref, float $total, string $currency, float $rate, string $date, int $billed = 0) use ($insert): int {
 			return $insert('commande', array('ref' => $ref, 'fk_soc' => $socid, 'entity' => 1, 'fk_statut' => 1, 'date_commande' => $date, 'facture' => $billed, 'total_ht' => $total / $rate, 'multicurrency_code' => $currency, 'multicurrency_tx' => $rate, 'multicurrency_total_ht' => $total));
 		};
-		$line = function (int $orderid, int $type, float $total, ?string $start = null, ?string $end = null) use ($insert): void {
-			$values = array('fk_commande' => $orderid, 'product_type' => $type, 'tva_tx' => 0, 'total_ht' => $total, 'multicurrency_total_ht' => $total);
-			if ($start !== null) {
-				$values += array('date_start' => $start, 'date_end' => $end);
-			}
-			$insert('commandedet', $values);
+		$line = function (int $orderid, int $type, float $total, array $more = array()) use ($insert): void {
+			$insert('commandedet', array('fk_commande' => $orderid, 'product_type' => $type, 'tva_tx' => 0, 'total_ht' => $total, 'multicurrency_total_ht' => $total) + $more);
 		};
-		$invoice = function (string $ref, int $type, float $total, string $date, ?int $source = null) use ($insert, &$socid): int {
-			$values = array('ref' => $ref, 'fk_soc' => $socid, 'entity' => 1, 'type' => $type, 'fk_statut' => 1, 'datef' => $date, 'total_ht' => $total, 'multicurrency_total_ht' => $total);
-			$id = $insert('facture', $values + ($source === null ? array() : array('fk_facture_source' => $source)));
-			$insert('facturedet', array('fk_facture' => $id, 'total_ht' => $total, 'multicurrency_total_ht' => $total));
+		$invoice = function (int $socid, int $orderid, string $ref, int $type, float $total, string $date, array $more = array(), ?float $linetotal = null) use ($insert): int {
+			$id = $insert('facture', $more + array('ref' => $ref, 'fk_soc' => $socid, 'entity' => 1, 'type' => $type, 'fk_statut' => 1, 'datef' => $date, 'total_ht' => $total, 'multicurrency_total_ht' => $total));
+			$insert('facturedet', array('fk_facture' => $id, 'total_ht' => $linetotal ?? $total, 'multicurrency_total_ht' => $linetotal ?? $total));
+			if ($orderid) {
+				$insert('element_element', array('fk_source' => $orderid, 'sourcetype' => 'commande', 'fk_target' => $id, 'targettype' => 'facture'));
+			}
 			return $id;
 		};
 
-		$socid = $insert('societe', array('nom' => 'Invoices to issue customer', 'entity' => 1, 'fk_pays' => $mysoc->country_id));
-		$ordera = $order('ITI-A', 1000, $currency, 1, '2090-09-01', 1);
-		$line($ordera, 1, 1000, '2090-10-01', '2091-03-31');
-		$orderb = $order('ITI-B', 2000, $currency, 1, '2090-06-01', 0);
+		$socid = $customer($mysoc->country_code);
+		$foreignsocid = $customer('US');
+
+		// Order A is prorated on its line period, shares invoice F1 with order B and is billed after the year end
+		$ordera = $order($socid, 'ITI-A', 1000, $currency, 1, '2090-09-01', 1);
+		$line($ordera, 1, 1000, array('date_start' => '2090-10-01', 'date_end' => '2091-03-31'));
+		$orderb = $order($socid, 'ITI-B', 2000, $currency, 1, '2090-06-01');
 		$line($orderb, 0, 2000);
-		$orderc = $order('ITI-C', 1000, 'XTS', 4, '2090-05-01', 0);
-		$line($orderc, 1, 1000);
-
-		$shared = $invoice('ITI-F1', 0, 900, '2090-11-30');
-		$invoice('ITI-F2', 2, -300, '2090-12-15', $shared);
-		$insert('element_element', array('fk_source' => $ordera, 'sourcetype' => 'commande', 'fk_target' => $shared, 'targettype' => 'facture'));
+		$line($orderb, 9, 0, array('special_code' => 104777));
+		$shared = $invoice($socid, $ordera, 'ITI-F1', 0, 900, '2090-11-30');
 		$insert('element_element', array('fk_source' => $shared, 'sourcetype' => 'facture', 'fk_target' => $orderb, 'targettype' => 'commande'));
-		$next = $invoice('ITI-F3', 0, 500, '2091-01-05');
-		$insert('element_element', array('fk_source' => $ordera, 'sourcetype' => 'commande', 'fk_target' => $next, 'targettype' => 'facture'));
+		$invoice($socid, 0, 'ITI-F2', 2, -300, '2090-12-15', array('fk_facture_source' => $shared));
+		$invoice($socid, $ordera, 'ITI-F3', 0, 500, '2091-01-05');
 
-		$deposit = $invoice('ITI-F4', 3, 300, '2090-06-01');
-		$insert('element_element', array('fk_source' => $orderc, 'sourcetype' => 'commande', 'fk_target' => $deposit, 'targettype' => 'facture'));
-
+		// Order C is in a currency with rates, with a deposit and a deposit line
+		$orderc = $order($socid, 'ITI-C', 700, 'XTS', 4, '2090-05-01');
+		$line($orderc, 1, 1000);
+		$line($orderc, 1, -300, array('description' => '(DEPOSIT)'));
+		$invoice($socid, $orderc, 'ITI-F4', 3, 300, '2090-06-01');
 		$multicurrency = $insert('multicurrency', array('code' => 'XTS', 'name' => 'Test', 'entity' => 1, 'date_create' => '2090-01-01'));
 		foreach (array('2090-01-01 10:00:00' => 8, '2090-12-31 10:00:00' => 2, '2091-01-01 10:00:00' => 5) as $date => $rate) {
 			$insert('multicurrency_rate', array('fk_multicurrency' => $multicurrency, 'rate' => $rate, 'date_sync' => $date, 'entity' => 1));
 		}
 
+		// Order D is an export with a situation invoice whose lines carry the cumulated amount
+		$orderd = $order($foreignsocid, 'ITI-D', 400, $currency, 1, '2090-03-01');
+		$line($orderd, 1, 400);
+		$invoice($foreignsocid, $orderd, 'ITI-F5', 0, 100, '2090-04-01', array('situation_cycle_ref' => 1, 'situation_counter' => 2), 250);
+
+		// Order E is in a currency without rate, with a replaced invoice and an invoice abandoned for a bad customer
+		$ordere = $order($socid, 'ITI-E', 1000, 'XAU', 4, '2090-02-01');
+		$line($ordere, 1, 1000);
+		$replaced = $invoice($socid, $ordere, 'ITI-F6', 0, 400, '2090-02-10', array('fk_statut' => 3, 'close_code' => 'replaced'));
+		$invoice($socid, 0, 'ITI-F7', 1, 300, '2090-02-11', array('fk_facture_source' => $replaced));
+		$invoice($socid, $ordere, 'ITI-F8', 0, 100, '2090-02-12', array('fk_statut' => 3, 'close_code' => 'badcustomer'));
+
 		$rows = accountingOrdersLeftToInvoice($db, 2090);
 		$this->assertIsArray($rows);
-		$rows = array_column(array_filter($rows, function ($row) use ($ordera, $orderb, $orderc) {
-			return in_array($row['id'], array($ordera, $orderb, $orderc));
-		}), null, 'ref');
+		$rows = array_column($rows, null, 'id');
+		$amounts = function (int $id) use (&$rows): array {
+			return array($rows[$id]['total'], $rows[$id]['invoiced'], $rows[$id]['year'], $rows[$id]['next'], $rows[$id]['credits']);
+		};
 
-		$this->assertSame(array('ITI-C', 'ITI-B', 'ITI-A'), array_keys($rows));
-		$this->assertSame(array(1000.0, 200.0, 305.49, 494.51, array(3400 => 305.49)), array($rows['ITI-A']['total'], $rows['ITI-A']['invoiced'], $rows['ITI-A']['year'], $rows['ITI-A']['next'], $rows['ITI-A']['credits']));
-		$this->assertSame(array(2000.0, 400.0, 1600.0, 0.0, array(3200 => 1600.0)), array($rows['ITI-B']['total'], $rows['ITI-B']['invoiced'], $rows['ITI-B']['year'], $rows['ITI-B']['next'], $rows['ITI-B']['credits']));
-		$this->assertSame(array(500.0, 0.0, 500.0, 0.0, array(3400 => 500.0)), array($rows['ITI-C']['total'], $rows['ITI-C']['invoiced'], $rows['ITI-C']['year'], $rows['ITI-C']['next'], $rows['ITI-C']['credits']));
+		$this->assertSame(array(1000.0, 200.0, 305.49, 494.51, array(3400 => 305.49)), $amounts($ordera));
+		$this->assertSame(array(2000.0, 400.0, 1600.0, 0.0, array(3200 => 1600.0)), $amounts($orderb));
+		$this->assertSame(array(500.0, 0.0, 500.0, 0.0, array(3400 => 500.0)), $amounts($orderc));
+		$this->assertSame(array(400.0, 100.0, 300.0, 0.0, array(3410 => 300.0)), $amounts($orderd));
+		$this->assertSame(array(250.0, 100.0, 150.0, 0.0, array(3400 => 150.0)), $amounts($ordere));
 
 		$conf->global->ACCOUNTING_ACCOUNT_CUSTOMER_DEPOSIT = '';
 		$rows = array_column(accountingOrdersLeftToInvoice($db, 2090), null, 'id');
-		$this->assertSame(array(150.0, 350.0), array($rows[$orderc]['invoiced'], $rows[$orderc]['year']));
+		$this->assertSame(array(350.0, 150.0, 200.0, 0.0, array(3400 => 200.0)), $amounts($orderc));
+
+		$conf->modules = $savedmodules;
+		$conf->global = $savedglobal;
 	}
 
 	/**
