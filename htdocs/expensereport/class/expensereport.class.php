@@ -2148,8 +2148,20 @@ class ExpenseReport extends CommonObject
 	 */
 	public function setMulticurrencyCode($code)
 	{
+		global $langs;
+
 		if ($this->status != self::STATUS_DRAFT) {
 			return $this->refuseCurrencyChangeOutOfDraft();
+		}
+
+		if (!getDolGlobalString('EXPENSEREPORT_ALLOW_OVERLAPPING_PERIODS')) {
+			$fuser = new User($this->db);
+			$fuser->fetch($this->fk_user_author);
+			if ($this->periodExists($fuser, $this->date_debut, $this->date_fin, $code) > 0) {
+				$langs->load('trips');
+				$this->error = $langs->trans('ErrorDoubleDeclaration');
+				return -3;
+			}
 		}
 
 		require_once DOL_DOCUMENT_ROOT.'/multicurrency/class/multicurrency.class.php';
@@ -2653,9 +2665,10 @@ class ExpenseReport extends CommonObject
 	 * @param   User       $fuser          User
 	 * @param   integer    $startDate     Start date timestamp
 	 * @param   integer    $endDate       End date timestamp
+	 * @param   string     $currency      Currency code of the expense report
 	 * @return  int                        Return integer <0 if KO, >0 if OK
 	 */
-	public function periodExists(User $fuser, $startDate, $endDate)
+	public function periodExists(User $fuser, $startDate, $endDate, string $currency)
 	{
 		global $conf;
 
@@ -2664,6 +2677,8 @@ class ExpenseReport extends CommonObject
 		$sql .= " WHERE entity = ".((int) $conf->entity); // not shared, only for the current entity
 		$sql .= " AND fk_user_author = ".((int) $fuser->id);
 		$sql .= " AND (date_fin >= '".$this->db->idate($startDate)."' AND date_debut <= '".$this->db->idate($endDate)."')";
+		$sql .= " AND multicurrency_code = '".$this->db->escape($currency)."'";
+		$sql .= " AND rowid <> ".((int) $this->id);
 
 		$row = $this->db->getRow($sql);
 
