@@ -326,6 +326,9 @@ if ($result) {
 
 		// VAT Reverse charge
 		if (accountingVatReverseChargeIsBooked((int) $obj->vat_reverse_charge)) {
+			$rcvatrate = accountingReverseChargeVat($obj->product_buy_vat, $obj->product_buy_default_vat_code);
+			$obj->product_buy_vat = $rcvatrate['rate'];
+			$obj->product_buy_default_vat_code = $rcvatrate['code'];
 			$rcvatdata = getTaxesFromId($obj->product_buy_vat . ($obj->product_buy_default_vat_code ? ' (' . $obj->product_buy_default_vat_code . ')' : ''), $mysoc, $mysoc, 0);
 			$rcc_compta_tva = (!empty($vatdata['accountancy_code_vat_reverse_charge_credit']) ? $vatdata['accountancy_code_vat_reverse_charge_credit'] : $rcctva);
 			$rcd_compta_tva = (!empty($vatdata['accountancy_code_vat_reverse_charge_debit']) ? $vatdata['accountancy_code_vat_reverse_charge_debit'] : $rcdtva);
