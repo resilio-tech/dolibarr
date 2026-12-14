@@ -423,12 +423,30 @@ class AccountingAccountTest extends CommonClassTest
 		$line($orderd, 1, 400);
 		$invoice($foreignsocid, $orderd, 'ITI-F5', 0, 100, '2090-04-01', array('situation_cycle_ref' => 1, 'situation_counter' => 2), 250);
 
-		// Order E is in a currency without rate, with a replaced invoice and an invoice abandoned for a bad customer
+		// Order E is in a currency without rate, with a replaced invoice whose replacement has a credit note, and an invoice abandoned for a bad customer
 		$ordere = $order($socid, 'ITI-E', 1000, 'XAU', 4, '2090-02-01');
 		$line($ordere, 1, 1000);
-		$replaced = $invoice($socid, $ordere, 'ITI-F6', 0, 400, '2090-02-10', array('fk_statut' => 3, 'close_code' => 'replaced'));
-		$invoice($socid, 0, 'ITI-F7', 1, 300, '2090-02-11', array('fk_facture_source' => $replaced));
-		$invoice($socid, $ordere, 'ITI-F8', 0, 100, '2090-02-12', array('fk_statut' => 3, 'close_code' => 'badcustomer'));
+		$replaced = $invoice($socid, $ordere, 'ITI-F6', 0, 400, '2090-02-10', array('fk_statut' => 3, 'close_code' => 'replaced', 'date_closing' => '2090-02-11 10:00:00'));
+		$replacement = $invoice($socid, 0, 'ITI-F7', 1, 300, '2090-02-11', array('fk_facture_source' => $replaced));
+		$invoice($socid, 0, 'ITI-F8', 2, -100, '2090-02-12', array('fk_facture_source' => $replacement));
+		$invoice($socid, $ordere, 'ITI-F9', 0, 100, '2090-02-12', array('fk_statut' => 3, 'close_code' => 'badcustomer'));
+
+		// Orders G and H share an invoice, G having a deposit line
+		$orderg = $order($socid, 'ITI-G', 700, $currency, 1, '2090-07-01');
+		$line($orderg, 1, 1000);
+		$line($orderg, 1, -300, array('description' => '(DEPOSIT)'));
+		$orderh = $order($socid, 'ITI-H', 1000, $currency, 1, '2090-07-01');
+		$line($orderh, 1, 1000);
+		$sharedg = $invoice($socid, $orderg, 'ITI-F10', 0, 2000, '2090-08-01');
+		$insert('element_element', array('fk_source' => $orderh, 'sourcetype' => 'commande', 'fk_target' => $sharedg, 'targettype' => 'facture'));
+
+		// Order I is invoiced by an invoice abandoned after the year end, order J by one abandoned within the year
+		$orderi = $order($socid, 'ITI-I', 500, $currency, 1, '2090-07-01');
+		$line($orderi, 1, 500);
+		$invoice($socid, $orderi, 'ITI-F11', 0, 500, '2090-08-01', array('fk_statut' => 3, 'close_code' => 'abandon', 'date_closing' => '2091-01-10 10:00:00'));
+		$orderj = $order($socid, 'ITI-J', 500, $currency, 1, '2090-07-01');
+		$line($orderj, 1, 500);
+		$invoice($socid, $orderj, 'ITI-F12', 0, 500, '2090-08-01', array('fk_statut' => 3, 'close_code' => 'abandon', 'date_closing' => '2090-12-10 10:00:00'));
 
 		$rows = accountingOrdersLeftToInvoice($db, 2090);
 		$this->assertIsArray($rows);
@@ -441,7 +459,9 @@ class AccountingAccountTest extends CommonClassTest
 		$this->assertSame(array(2000.0, 400.0, 1600.0, 0.0, array(3200 => 1600.0)), $amounts($orderb));
 		$this->assertSame(array(500.0, 0.0, 500.0, 0.0, array(3400 => 500.0)), $amounts($orderc));
 		$this->assertSame(array(400.0, 100.0, 300.0, 0.0, array(3410 => 300.0)), $amounts($orderd));
-		$this->assertSame(array(250.0, 100.0, 150.0, 0.0, array(3400 => 150.0)), $amounts($ordere));
+		$this->assertSame(array(250.0, 75.0, 175.0, 0.0, array(3400 => 175.0)), $amounts($ordere));
+		$this->assertSame(array(), array_intersect(array($orderg, $orderh, $orderi), array_keys($rows)));
+		$this->assertSame(array(500.0, 0.0, 500.0, 0.0, array(3400 => 500.0)), $amounts($orderj));
 
 		$conf->global->ACCOUNTING_ACCOUNT_CUSTOMER_DEPOSIT = '';
 		$rows = array_column(accountingOrdersLeftToInvoice($db, 2090), null, 'id');
