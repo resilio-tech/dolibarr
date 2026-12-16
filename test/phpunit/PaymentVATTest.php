@@ -120,11 +120,27 @@ class PaymentVATTest extends CommonClassTest
 		$tocheck->fetch($payment->paymentids[$tva2->id]);
 		$this->assertEquals(150, $tocheck->amount);
 		$this->assertSame($fkbank, (int) $tocheck->bank_line);
+		$this->assertSame(-1, $tocheck->delete($user));
+		$this->assertSame(2, $db->num_rows($db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."payment_vat WHERE fk_bank = ".$fkbank)));
+
+		$tva1->setUnpaid($user);
 		$this->assertGreaterThan(0, $tocheck->delete($user), (string) $tocheck->error);
 
 		$this->assertSame(0, $db->num_rows($db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."payment_vat WHERE fk_tva IN (".((int) $tva1->id).", ".((int) $tva2->id).")")));
 		$this->assertSame(0, $db->num_rows($db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."bank WHERE rowid = ".$fkbank)));
 		$this->assertSame(0, $db->num_rows($db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."bank_url WHERE fk_bank = ".$fkbank)));
 		$this->assertEquals(0, $tva2->getSommePaiement());
+	}
+
+	/**
+	 * A user with the right to delete taxes can delete a VAT payment.
+	 *
+	 * @return void
+	 */
+	public function testDeleteRightOnVatPayment(): void
+	{
+		global $user;
+
+		$this->assertEquals(1, restrictedArea($user, 'payment_vat', 0, '', '', 'fk_soc', 'rowid', 0, 1, 'delete'));
 	}
 }

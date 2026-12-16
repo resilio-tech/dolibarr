@@ -445,9 +445,26 @@ class PaymentVAT extends CommonObject
 	 */
 	public function delete($user, $notrigger = 0)
 	{
+		global $langs;
+
 		$error = 0;
 
 		dol_syslog(get_class($this)."::delete");
+
+		$sql = "SELECT COUNT(t.rowid) as nb";
+		$sql .= " FROM ".MAIN_DB_PREFIX."payment_vat as p";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."tva as t ON t.rowid = p.fk_tva";
+		$sql .= " WHERE t.paye = 1";
+		if ($this->bank_line > 0) {
+			$sql .= " AND p.fk_bank = ".((int) $this->bank_line);
+		} else {
+			$sql .= " AND p.rowid = ".((int) $this->id);
+		}
+		$resql = $this->db->query($sql);
+		if ($this->db->fetch_object($resql)->nb > 0) {
+			$this->error = $langs->trans('CantRemovePaymentVATPaid');
+			return -1;
+		}
 
 		$this->db->begin();
 
