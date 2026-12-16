@@ -780,7 +780,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$invoicefieldref = 'ref';
 	}
 	$vatreversechargefield = ($direction == 'buy' ? 'f.vat_reverse_charge' : '0');
-	$keepreversechargesql = ($type == 'vat' && $direction == 'buy' ? " OR (f.vat_reverse_charge = 1 AND f.total_tva = 0)" : '');
+	$keepreversechargesql = ($type == 'vat' && $direction == 'buy' && accountingVatReverseChargeIsBooked(1) ? " OR (f.vat_reverse_charge = 1 AND f.total_tva = 0)" : '');
 
 	if (strpos($type, 'localtax') === 0) {
 		$f_rate = $type.'_tx';

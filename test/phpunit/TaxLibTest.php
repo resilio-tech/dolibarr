@@ -212,6 +212,11 @@ class TaxLibTest extends PHPUnit\Framework\TestCase
 			$this->assertEqualsCanonicalizing(array('0.000', '20.000'), array_keys($report));
 			$this->assertEquals(19806.38, $report['0.000']['totalht']);
 			$this->assertEquals(0, $report['0.000']['vat']);
+
+			$conf->global->MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS = 1;
+			$report = tax_by_rate('vat', $db, 0, 0, 0, 0, 0, 'buy');
+			$this->assertIsArray($report);
+			$this->assertSame(array('20.000'), array_keys($report));
 		} finally {
 			$db->rollback();
 			$conf = $savedconf;
