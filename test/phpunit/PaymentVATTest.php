@@ -133,14 +133,24 @@ class PaymentVATTest extends CommonClassTest
 	}
 
 	/**
-	 * A user with the right to delete taxes can delete a VAT payment.
+	 * Only a user with the right to delete taxes can delete a VAT payment.
 	 *
 	 * @return void
 	 */
 	public function testDeleteRightOnVatPayment(): void
 	{
-		global $user;
+		global $db, $user;
 
 		$this->assertEquals(1, restrictedArea($user, 'payment_vat', 0, '', '', 'fk_soc', 'rowid', 0, 1, 'delete'));
+
+		$taxuser = new User($db);
+		$taxuser->id = 999999;
+		$taxuser->rights = new stdClass();
+		$taxuser->rights->tax = new stdClass();
+		$taxuser->rights->tax->charges = new stdClass();
+		$taxuser->rights->tax->charges->lire = 1;
+		$taxuser->rights->tax->charges->creer = 1;
+		$this->assertEquals(1, restrictedArea($taxuser, 'payment_vat', 0, '', '', 'fk_soc', 'rowid', 0, 1, 'read'));
+		$this->assertEquals(0, restrictedArea($taxuser, 'payment_vat', 0, '', '', 'fk_soc', 'rowid', 0, 1, 'delete'));
 	}
 }
