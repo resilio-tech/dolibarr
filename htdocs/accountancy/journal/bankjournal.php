@@ -435,6 +435,9 @@ if ($result) {
 				}
 			}
 
+			$nbscleft = count(array_keys(array_column($links, 'type'), 'sc'));
+			$scamountleft = $amounttouse;
+
 			// Now loop on each link of record in bank (code similar to bankentries_list.php)
 			foreach ($links as $key => $val) {
 				if ($links[$key]['type'] == 'user' && !$is_sc && !$is_salary && !$is_expensereport) {
@@ -564,16 +567,21 @@ if ($result) {
 						$chargestatic->type_code = $tmpcharge->type_code;
 						$chargestatic->type_accountancy_code = $tmpcharge->type_accountancy_code;
 
-						$sqlpart = "SELECT SUM(CASE WHEN fk_charge = ".((int) $chargestatic->id)." THEN amount ELSE 0 END) as part, SUM(amount) as total";
-						$sqlpart .= " FROM ".MAIN_DB_PREFIX."paiementcharge";
-						$sqlpart .= " WHERE fk_bank = ".((int) $obj->rowid);
-						$objpart = $db->fetch_object($db->query($sqlpart));
-						$amountofcharge = empty($objpart->total) ? $amounttouse : $amounttouse * $objpart->part / $objpart->total;
+						$nbscleft--;
+						$amountofcharge = $scamountleft;
+						if ($nbscleft > 0) {
+							$sqlpart = "SELECT SUM(CASE WHEN fk_charge = ".((int) $chargestatic->id)." THEN amount ELSE 0 END) as part, SUM(amount) as total";
+							$sqlpart .= " FROM ".MAIN_DB_PREFIX."paiementcharge";
+							$sqlpart .= " WHERE fk_bank = ".((int) $obj->rowid);
+							$objpart = $db->fetch_object($db->query($sqlpart));
+							$amountofcharge = (float) price2num($amounttouse * $objpart->part / $objpart->total, 'MT');
+						}
+						$scamountleft = (float) price2num($scamountleft - $amountofcharge, 'MT');
 
 						$tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] = isset($tabtp[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] + $amountofcharge : $amountofcharge;
 					}
 
-					$tabpay[$obj->rowid]["soclib"] = $chargestatic->getNomUrl(1, '30');
+					$tabpay[$obj->rowid]["soclib"] = (empty($tabpay[$obj->rowid]["soclib"]) ? '' : $tabpay[$obj->rowid]["soclib"].' ').$chargestatic->getNomUrl(1, '30');
 					$tabpay[$obj->rowid]["paymentscid"] = $chargestatic->id;
 				} elseif ($links[$key]['type'] == 'payment_donation') {
 					$paymentdonstatic->id = $links[$key]['url_id'];
