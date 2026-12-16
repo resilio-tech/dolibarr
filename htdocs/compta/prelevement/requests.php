@@ -80,9 +80,6 @@ $hookmanager->initHooks(array('directdebitprevcard', 'globalcard', 'directdebitp
 
 $type = $object->type;
 
-// Check if salary or invoice
-$salaryBonPl = $object->checkIfSalaryBonPrelevement();
-
 // Security check
 if ($type == 'bank-transfer') {
 	$result = restrictedArea($user, 'paymentbybanktransfer', '', '', '');
@@ -156,22 +153,6 @@ if (empty($reshook)) {
 		if ($error) {
 			header("Location: card.php?id=".$id."&error=$error");
 			exit;
-		}
-	}
-
-	// Set direct debit order to credited, create payment and close invoices
-	if ($action == 'setinfocredit' && $permissiontocreditdebit) {
-		$dt = dol_mktime(12, 0, 0, GETPOSTINT('remonth'), GETPOSTINT('reday'), GETPOSTINT('reyear'));
-
-		if (($object->type != 'bank-transfer' && $object->statut == BonPrelevement::STATUS_CREDITED) || ($object->type == 'bank-transfer' && $object->statut == BonPrelevement::STATUS_DEBITED)) {
-			$error = 1;
-			setEventMessages('WithdrawalCantBeCreditedTwice', array(), 'errors');
-		} else {
-			$error = $object->set_infocredit($user, $dt, ($object->checkIfExpenseReportBonPrelevement() ? 'expensereport' : ($salaryBonPl ? 'salary' : '')));
-		}
-
-		if ($error) {
-			setEventMessages($object->error, $object->errors, 'errors');
 		}
 	}
 
@@ -413,24 +394,6 @@ if ($id > 0 || $ref) {
 		print '<br>';
 	}
 
-	if ($object->status == BonPrelevement::STATUS_TRANSFERED && (($user->hasRight('prelevement', 'bons', 'credit') && $object->type != 'bank-transfer') || ($user->hasRight('paymentbybanktransfer', 'debit') && $object->type == 'bank-transfer')) && $action == 'setcredited') {
-		$btnLabel = ($object->type == 'bank-transfer') ? $langs->trans("ClassDebited") : $langs->trans("ClassCredited");
-		print '<form name="infocredit" method="post" action="requests.php?id='.$object->id.'">';
-		print '<input type="hidden" name="token" value="'.newToken().'">';
-		print '<input type="hidden" name="action" value="setinfocredit">';
-		print '<table class="noborder centpercent">';
-		print '<tr class="liste_titre">';
-		print '<td colspan="3">'.$langs->trans("NotifyCredit").'</td></tr>';
-		print '<tr class="oddeven"><td>'.$langs->trans('CreditDate').'</td><td>';
-		print $form->selectDate(-1, '', 0, 0, 0, "infocredit", 1, 1, 0, '', '', array(array('adddateof' => $object->date_trans, 'labeladddateof' => $langs->transnoentitiesnoconv('TransData'))));
-		print '</td></tr>';
-		print '</table>';
-		print '<br><div class="center"><span class="opacitymedium">'.$langs->trans("ThisWillAlsoAddPaymentOnInvoice").'</span></div>';
-		print '<div class="center"><input type="submit" class="button" value="'.dol_escape_htmltag($btnLabel).'"></div>';
-		print '</form>';
-		print '<br>';
-	}
-
 	// Actions
 	if ($action != 'settransmitted' && $action != 'setcredited') {
 		print "\n".'<div class="tabsAction">'."\n";
@@ -457,9 +420,9 @@ if ($id > 0 || $ref) {
 
 			if ($object->status == BonPrelevement::STATUS_TRANSFERED) {
 				if ($object->type == 'bank-transfer') {
-					print dolGetButtonAction($langs->trans("ClassDebited"), '', 'default', 'requests.php?action=setcredited&token='.newToken().'&id='.$object->id, '', $user->hasRight('paymentbybanktransfer', 'debit'));
+					print dolGetButtonAction($langs->trans("ClassDebited"), '', 'default', 'card.php?action=setcredited&token='.newToken().'&id='.$object->id, '', $user->hasRight('paymentbybanktransfer', 'debit'));
 				} else {
-					print dolGetButtonAction($langs->trans("ClassCredited"), '', 'default', 'requests.php?action=setcredited&token='.newToken().'&id='.$object->id, '', $user->hasRight('prelevement', 'bons', 'credit'));
+					print dolGetButtonAction($langs->trans("ClassCredited"), '', 'default', 'card.php?action=setcredited&token='.newToken().'&id='.$object->id, '', $user->hasRight('prelevement', 'bons', 'credit'));
 				}
 			}
 
