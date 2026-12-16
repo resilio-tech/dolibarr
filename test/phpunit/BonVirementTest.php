@@ -914,6 +914,7 @@ class BonVirementTest extends CommonClassTest
 	 * testCreateForOneCurrency
 	 *
 	 * An order created for one currency takes only the selected requests in that currency, the others stay waiting.
+	 * The order of a currency can be paid from a bank account in another currency.
 	 * A request without currency is in the company currency.
 	 *
 	 * @return void
@@ -949,6 +950,11 @@ class BonVirementTest extends CommonClassTest
 			$bon = new BonPrelevement($db);
 			$result = $bon->create('', '', 'real', 'ALL', 0, 0, 'bank-transfer', array($demCompanyCurrencyId, $demUSDId), self::$fkBankAccount, 'supplier_invoice', 'USD');
 			$this->assertSame(1, $result, 'BonPrelevement::create() failed: '.$bon->error.' '.implode(', ', $bon->invoice_in_error));
+			$account = new Account($db);
+			$account->fetch(self::$fkBankAccount);
+			$this->assertSame('EUR', $account->currency_code);
+			$resql = $db->query("SELECT fk_bank_account FROM ".MAIN_DB_PREFIX."prelevement_bons WHERE rowid = ".((int) $bon->id));
+			$this->assertEquals(self::$fkBankAccount, $db->fetch_object($resql)->fk_bank_account);
 			$this->assertSame(array('110'), array_map('strval', simplexml_load_file($bon->filename)->xpath('//*[local-name()="InstdAmt"][@Ccy="USD"]')));
 			$this->assertSame(array(), simplexml_load_file($bon->filename)->xpath('//*[local-name()="InstdAmt"][@Ccy!="USD"]'));
 

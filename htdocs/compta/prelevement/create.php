@@ -50,7 +50,7 @@ require_once DOL_DOCUMENT_ROOT.'/core/lib/prelevement.lib.php';
 require_once DOL_DOCUMENT_ROOT.'/compta/bank/class/account.class.php';
 
 // Load translation files required by the page
-$langs->loadLangs(array('banks', 'categories', 'withdrawals', 'companies', 'bills', 'errors'));
+$langs->loadLangs(array('banks', 'categories', 'withdrawals', 'companies', 'bills'));
 
 // Get supervariables
 $action = GETPOST('action', 'aZ09');
@@ -124,16 +124,12 @@ if (empty($reshook)) {
 		}
 		//var_dump($default_account);var_dump(getDolGlobalString($default_account));var_dump($id_bankaccount);exit;
 
-		require_once DOL_DOCUMENT_ROOT.'/compta/bank/class/account.class.php';
-		$bank = new Account($db);
-		$bank->fetch($id_bankaccount);
-		if ($type == 'bank-transfer' && $bank->currency_code != $currency) {
-			setEventMessages($langs->trans('ErrorYouTryToPayInvoicesInACurrencyFromBankWithAnotherCurrency', $currency, $bank->currency_code), null, 'errors');
-			$action = '';
-			$error++;
-		} elseif ($id_bankaccount != getDolGlobalInt($default_account)) {
+		if ($id_bankaccount != getDolGlobalInt($default_account)) {
 			$res = dolibarr_set_const($db, $default_account, $id_bankaccount, 'chaine', 0, '', $conf->entity); // Set as default
 		}
+		require_once DOL_DOCUMENT_ROOT.'/compta/bank/class/account.class.php';
+		$bank = new Account($db);
+		$bank->fetch(getDolGlobalInt($default_account));
 		// ICS is not mandatory with payment by bank transfer
 		/*if ((empty($bank->ics) && $type !== 'bank-transfer')
 			|| (empty($bank->ics_transfer) && $type === 'bank-transfer')
@@ -596,12 +592,23 @@ if ($resql) {
 			$obj = $db->fetch_object($resql);
 			if ($type == 'bank-transfer' && $obj->request_currency != $currentcurrency) {
 				$currentcurrency = $obj->request_currency;
+				$defaultaccountid = getDolGlobalInt('PAYMENTBYBANKTRANSFER_ID_BANKACCOUNT'.($currentcurrency != getDolCurrency() ? '_'.$currentcurrency : ''));
+				if (!$defaultaccountid) {
+					$defaultaccountid = getDolGlobalInt('PAYMENTBYBANKTRANSFER_ID_BANKACCOUNT');
+					$sqlaccount = "SELECT rowid FROM ".MAIN_DB_PREFIX."bank_account";
+					$sqlaccount .= " WHERE entity IN (".getEntity('bank_account').") AND clos = 0 AND courant = 1";
+					$sqlaccount .= " AND currency_code = '".$db->escape($currentcurrency)."'";
+					$resqlaccount = $db->query($sqlaccount);
+					if ($db->num_rows($resqlaccount) == 1) {
+						$defaultaccountid = (int) $db->fetch_object($resqlaccount)->rowid;
+					}
+				}
 				print '<tr class="liste_titre">';
 				print '<td colspan="'.(($conf->main_checkbox_left_column ? 1 : 0) + ($forusers ? 3 : 4)).'">';
 				print '<span class="marginrightonly bold">'.$currentcurrency.'</span>';
 				print '<span class="hideonsmartphone">'.$langs->trans('BankToPayCreditTransfer').': </span>';
 				print img_picto('', 'bank_account', 'class="pictofixedwidth"');
-				print $form->select_comptes(getDolGlobalInt('PAYMENTBYBANKTRANSFER_ID_BANKACCOUNT'.($currentcurrency != getDolCurrency() ? '_'.$currentcurrency : '')), 'id_bankaccount_'.$currentcurrency, 0, "(courant:=:1) AND (currency_code:=:'".$currentcurrency."')", 0, '', 0, 'maxwidth300', 1);
+				print $form->select_comptes($defaultaccountid, 'id_bankaccount_'.$currentcurrency, 0, "(courant:=:1)", 0, '', (isModEnabled('multicurrency') ? 1 : 0), 'maxwidth300', 1);
 				print ' &nbsp; '.$langs->trans('ExecutionDate').' ';
 				print $form->selectDate($executiondate, 're'.$currentcurrency);
 				print ' <button type="submit" class="butAction margintoponly marginbottomonly" name="createtransferrequest" value="'.$currentcurrency.'">'.$langs->trans('CreateFileForPaymentByBankTransfer').'</button>';
