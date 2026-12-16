@@ -40,7 +40,7 @@ require_once DOL_DOCUMENT_ROOT.'/compta/bank/class/account.class.php';
  */
 
 // Load translation files required by the page
-$langs->loadLangs(array("banks", "bills"));
+$langs->loadLangs(array("banks", "bills", "compta"));
 
 $action = GETPOST('action', 'alpha');
 $confirm = GETPOST('confirm', 'alpha');
@@ -61,6 +61,22 @@ $permissiontoadd = $user->hasRight('tax', 'charges', 'creer');
 // selects on rowid without filtering the entity. Same call as compta/tva/card.php makes on the
 // declaration itself, so reading and paying one requires the rights on it.
 restrictedArea($user, 'tax', $chid, 'tva', 'charges');
+
+$sql = "SELECT t.rowid, t.label, t.datev, t.amount, SUM(p.amount) as alreadypaid";
+$sql .= " FROM ".MAIN_DB_PREFIX."tva as t";
+$sql .= " LEFT JOIN ".MAIN_DB_PREFIX."payment_vat as p ON p.fk_tva = t.rowid";
+$sql .= " WHERE t.paye = 0";
+$sql .= " AND t.entity IN (".getEntity('tax').")";
+$sql .= " GROUP BY t.rowid, t.label, t.datev, t.amount";
+$sql .= " ORDER BY t.datev ASC, t.rowid ASC";
+$unpaidvats = array();
+$resql = $db->query($sql);
+if (!$resql) {
+	dol_print_error($db);
+}
+while ($obj = $db->fetch_object($resql)) {
+	$unpaidvats[] = $obj;
+}
 
 
 /*
@@ -94,15 +110,14 @@ if (($action == 'add_payment' || ($action == 'confirm_paiement' && $confirm == '
 		$action = 'create';
 	}
 
-	// Read possible payments
-	foreach ($_POST as $key => $value) {
-		if (substr($key, 0, 7) == 'amount_') {
-			$other_chid = substr($key, 7);
-			$amounts[$other_chid] = (float) price2num(GETPOST($key));
+	foreach ($unpaidvats as $unpaidvat) {
+		$amount = (float) price2num(GETPOST('amount_'.$unpaidvat->rowid));
+		if ($amount != 0) {
+			$amounts[$unpaidvat->rowid] = $amount;
 		}
 	}
 
-	if (empty($amounts[key($amounts)])) {
+	if (empty($amounts)) {
 		$error++;
 		setEventMessages($langs->trans("ErrorFieldRequired", $langs->transnoentities("Amount")), null, 'errors');
 		$action = 'create';
@@ -206,19 +221,6 @@ if ($action == 'create') {
 	/*print '<tr><td>'.$langs->trans("DateDue")."</td><td>".dol_print_date($tva->date_ech,'day')."</td></tr>\n";
 	print '<tr><td>'.$langs->trans("Amount")."</td><td>".price($tva->amount,0,$outputlangs,1,-1,-1,$conf->currency).'</td></tr>';*/
 
-	$sql = "SELECT sum(p.amount) as total";
-	$sql .= " FROM ".MAIN_DB_PREFIX."payment_vat as p";
-	$sql .= " WHERE p.fk_tva = ".((int) $chid);
-	$sumpaid = 0;
-	$resql = $db->query($sql);
-	if ($resql) {
-		$obj = $db->fetch_object($resql);
-		$sumpaid = $obj->total;
-		$db->free($resql);
-	}
-	/*print '<tr><td>'.$langs->trans("AlreadyPaid").'</td><td>'.price($sumpaid,0,$outputlangs,1,-1,-1,$conf->currency).'</td></tr>';
-	print '<tr><td class="tdtop">'.$langs->trans("RemainderToPay").'</td><td>'.price($total-$sumpaid,0,$outputlangs,1,-1,-1,$conf->currency).'</td></tr>';*/
-
 	print '<tr><td class="fieldrequired">'.$langs->trans("Date").'</td><td>';
 	$datepaye = dol_mktime(12, 0, 0, GETPOSTINT("remonth"), GETPOSTINT("reday"), GETPOSTINT("reyear"));
 	$datepayment = getDolGlobalString('MAIN_AUTOFILL_DATE') ? 0 : (GETPOSTINT("remonth") ? $datepaye : -1);
@@ -257,14 +259,12 @@ if ($action == 'create') {
 
 
 	// List of VAT unpaid
-	$num = 1;
-	$i = 0;
-
 	print '<div class="div-table-responsive-no-min">'; // You can use div-table-responsive-no-min if you don't need reserved height for your table
 	print '<table class="noborder centpercent">';
 	print '<tr class="liste_titre">';
-	//print '<td>'.$langs->trans("SocialContribution").'</td>';
-	print '<td class="left">'.$langs->trans("DateDue").'</td>';
+	print '<td>'.$langs->trans("VATDeclaration").'</td>';
+	print '<td>'.$langs->trans("Label").'</td>';
+	print '<td class="left">'.$langs->trans("PeriodEndDate").'</td>';
 	print '<td class="right">'.$langs->trans("Amount").'</td>';
 	print '<td class="right">'.$langs->trans("AlreadyPaid").'</td>';
 	print '<td class="right">'.$langs->trans("RemainderToPay").'</td>';
@@ -272,53 +272,48 @@ if ($action == 'create') {
 	print "</tr>\n";
 
 	$total = 0;
-	$total_ttc = 0.;
 	$totalrecu = 0;
+	$tvastatic = new Tva($db);
 
-	while ($i < $num) {
-		$objp = $tva;
+	foreach ($unpaidvats as $objp) {
+		$tvastatic->id = $objp->rowid;
+		$tvastatic->ref = $objp->rowid;
+		$tvastatic->label = $objp->label;
+		$remaintopay = (float) price2num($objp->amount - $objp->alreadypaid, 'MT');
 
 		print '<tr class="oddeven">';
+		print '<td>'.$tvastatic->getNomUrl(1).'</td>';
+		print '<td>'.dol_escape_htmltag($objp->label).'</td>';
 
-		if ($objp->datev > 0) {
-			print '<td class="left">'.dol_print_date($objp->datev, 'day').'</td>'."\n";
+		if ($objp->datev) {
+			print '<td class="left">'.dol_print_date($db->jdate($objp->datev), 'day').'</td>'."\n";
 		} else {
 			print '<td class="center"><b>!!!</b></td>'."\n";
 		}
 
 		print '<td class="right nowraponall"><span class="amount">'.price($objp->amount)."</span></td>";
 
-		print '<td class="right nowraponall"><span class="amount">'.price($sumpaid)."</span></td>";
+		print '<td class="right nowraponall"><span class="amount">'.price($objp->alreadypaid)."</span></td>";
 
-		print '<td class="right nowraponall"><span class="amount">'.price((float) $objp->amount - $sumpaid)."</span></td>";
+		print '<td class="right nowraponall"><span class="amount">'.price($remaintopay)."</span></td>";
 
 		print '<td class="center">';
-
-		$namef = "amount_".$objp->id;
-		$nameRemain = "remain_".$objp->id;
-		/* Disabled, we autofil the amount with remain to pay by default
-		if (!empty($conf->use_javascript_ajax)) {
-			print img_picto("Auto fill", 'rightarrow.png', "class='AutoFillAmount' data-rowid='".$namef."' data-value='".($objp->amount - $sumpaid)."'");
-		} */
-		$remaintopay = (float) $objp->amount - $sumpaid;
-		print '<input type=hidden class="sum_remain" name="'.$nameRemain.'" value="'.$remaintopay.'">';
-		print '<input type="text" class="right width75" name="'.$namef.'" id="'.$namef.'" value="'.$remaintopay.'">';
+		$namef = "amount_".$objp->rowid;
+		$amounttopay = GETPOSTISSET($namef) ? GETPOST($namef) : ($objp->rowid == $chid ? $remaintopay : 0);
+		print '<input type="text" class="right width75" name="'.$namef.'" id="'.$namef.'" value="'.dol_escape_htmltag((string) $amounttopay).'">';
 		print "</td>";
 
 		print "</tr>\n";
 		$total += $objp->amount;
-		$total_ttc += $objp->total_ttc;	// same than ->amount for vat object
-		$totalrecu += $objp->amount;
-		$i++;
+		$totalrecu += $objp->alreadypaid;
 	}
-	if ($i > 1) {
-		// Print total
-		print '<tr class="oddeven">';
-		print '<td colspan="2" class="left">'.$langs->trans("Total").':</td>';
-		print '<td class="right"><b>'.price($total_ttc).'</b></td>';
+	if (count($unpaidvats) > 1) {
+		print '<tr class="liste_total">';
+		print '<td colspan="3" class="left">'.$langs->trans("Total").'</td>';
+		print '<td class="right"><b>'.price($total).'</b></td>';
 		print '<td class="right"><b>'.price($totalrecu).'</b></td>';
-		print '<td class="right"><b>'.price($total_ttc - $totalrecu).'</b></td>';
-		print '<td align="center">&nbsp;</td>';
+		print '<td class="right"><b>'.price($total - $totalrecu).'</b></td>';
+		print '<td></td>';
 		print "</tr>\n";
 	}
 
