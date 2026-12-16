@@ -445,9 +445,26 @@ class PaymentSocialContribution extends CommonObject
 	 */
 	public function delete($user, $notrigger = 0)
 	{
+		global $langs;
+
 		$error = 0;
 
 		dol_syslog(get_class($this)."::delete");
+
+		$sql = "SELECT COUNT(cs.rowid) as nb";
+		$sql .= " FROM ".MAIN_DB_PREFIX."paiementcharge as p";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."chargesociales as cs ON cs.rowid = p.fk_charge";
+		$sql .= " WHERE cs.paye = 1";
+		if ($this->bank_line > 0) {
+			$sql .= " AND p.fk_bank = ".((int) $this->bank_line);
+		} else {
+			$sql .= " AND p.rowid = ".((int) $this->id);
+		}
+		$resql = $this->db->query($sql);
+		if ($this->db->fetch_object($resql)->nb > 0) {
+			$this->error = $langs->trans('CantRemovePaymentWithOneInvoicePaid');
+			return -1;
+		}
 
 		$this->db->begin();
 

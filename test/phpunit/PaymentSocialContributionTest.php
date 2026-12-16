@@ -121,6 +121,10 @@ class PaymentSocialContributionTest extends CommonClassTest
 		$tocheck->fetch($payment->paymentids[$charge2->id]);
 		$this->assertEquals(150, $tocheck->amount);
 		$this->assertSame($fkbank, (int) $tocheck->bank_line);
+		$this->assertSame(-1, $tocheck->delete($user));
+		$this->assertSame(2, $db->num_rows($db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."paiementcharge WHERE fk_bank = ".$fkbank)));
+
+		$charge1->setUnpaid($user);
 		$this->assertGreaterThan(0, $tocheck->delete($user), (string) $tocheck->error);
 
 		$this->assertSame(0, $db->num_rows($db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."paiementcharge WHERE fk_charge IN (".((int) $charge1->id).", ".((int) $charge2->id).")")));
