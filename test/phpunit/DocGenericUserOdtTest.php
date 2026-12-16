@@ -59,7 +59,8 @@ class DocGenericUserOdtTest extends CommonClassTest
 		$employee->civility_code = 'MR';
 		$employee->ref_employee = 'EMP-42';
 		$employee->national_registration_number = '756.1234.5678.97';
-		$employee->weeklyhours = 42;
+		$employee->label_establishment = 'Geneva office';
+		$employee->weeklyhours = 42.5;
 		$employee->salary = 5000;
 		$employee->salaryextra = 400;
 
@@ -67,17 +68,18 @@ class DocGenericUserOdtTest extends CommonClassTest
 	}
 
 	/**
-	 * Return a user with no permission, with only the given rights added.
+	 * Return a non admin user with only the given rights.
 	 *
 	 * @param	array<string,array<string,array<string,int>|int>>	$rights		Rights to add, as module => permission => value
+	 * @param	int													$id			Id of the user
 	 * @return	User
 	 */
-	private function getGenerator(array $rights): User
+	private function getGenerator(array $rights, int $id = 22): User
 	{
 		global $db;
 
 		$generator = new User($db);
-		$generator->fetch(22);
+		$generator->fetch($id);
 		$generator->admin = 0;
 		$generator->rights = new stdClass();
 		foreach ($rights as $module => $permissions) {
@@ -96,17 +98,45 @@ class DocGenericUserOdtTest extends CommonClassTest
 	{
 		global $conf, $user, $langs, $db;
 
+		$langs = new Translate('', $conf);
+		$langs->setDefaultLang('en_US');
+		$outputlangs = new Translate('', $conf);
+		$outputlangs->setDefaultLang('fr_FR');
 		$user = $this->getGenerator(array('salaries' => array('readall' => 1), 'hrm' => array('read_personal_information' => array('read' => 1))));
 
 		$generator = new doc_generic_user_odt($db);
-		$keys = $generator->getSubstitutionarrayEmployee($this->getEmployee(), $langs);
+		$keys = $generator->getSubstitutionarrayEmployee($this->getEmployee(), $outputlangs);
 
-		$this->assertSame($langs->trans('CivilityMR'), $keys['myuser_civility']);
+		$this->assertSame('Monsieur', $keys['myuser_civility']);
 		$this->assertSame('EMP-42', $keys['myuser_ref_employee']);
 		$this->assertSame('756.1234.5678.97', $keys['myuser_national_registration_number']);
-		$this->assertSame('42', $keys['myuser_weeklyhours']);
+		$this->assertSame('Geneva office', $keys['myuser_establishment']);
+		$this->assertSame('42,50', $keys['myuser_weeklyhours']);
+		$this->assertSame(price(5000, 0, $outputlangs, 1, -1, -1, $conf->currency), $keys['myuser_salary']);
+		$this->assertSame(price(400, 0, $outputlangs, 1, -1, -1, $conf->currency), $keys['myuser_salaryextra']);
+	}
+
+	/**
+	 * testEmployeeSalaryForManager
+	 *
+	 * @return void
+	 */
+	public function testEmployeeSalaryForManager(): void
+	{
+		global $conf, $user, $langs, $db;
+
+		$user = $this->getGenerator(array('salaries' => array('read' => 1)), 11);
+		$generator = new doc_generic_user_odt($db);
+
+		$subordinate = $this->getEmployee();
+		$keys = $generator->getSubstitutionarrayEmployee($subordinate, $langs);
 		$this->assertSame(price(5000, 0, $langs, 1, -1, -1, $conf->currency), $keys['myuser_salary']);
-		$this->assertSame(price(400, 0, $langs, 1, -1, -1, $conf->currency), $keys['myuser_salaryextra']);
+
+		$other = $this->getEmployee();
+		$other->fetch(18);
+		$other->salary = 5000;
+		$keys = $generator->getSubstitutionarrayEmployee($other, $langs);
+		$this->assertSame('', $keys['myuser_salary']);
 	}
 
 	/**
@@ -124,7 +154,7 @@ class DocGenericUserOdtTest extends CommonClassTest
 		$keys = $generator->getSubstitutionarrayEmployee($this->getEmployee(), $langs);
 
 		$this->assertSame('EMP-42', $keys['myuser_ref_employee']);
-		$this->assertSame('42', $keys['myuser_weeklyhours']);
+		$this->assertSame(price(42.5, 0, $langs), $keys['myuser_weeklyhours']);
 		$this->assertSame('', $keys['myuser_national_registration_number']);
 		$this->assertSame('', $keys['myuser_salary']);
 		$this->assertSame('', $keys['myuser_salaryextra']);

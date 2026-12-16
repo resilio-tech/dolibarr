@@ -472,13 +472,14 @@ class doc_generic_user_odt extends ModelePDFUser
 			|| (!isModEnabled('salaries') && !isModEnabled('hrm') && ($user->admin || in_array($employee->id, $user->getAllChildIds(1))))
 		);
 		$canseepersonalinformation = $user->hasRight('hrm', 'read_personal_information', 'read') || $user->hasRight('hrm', 'write_personal_information', 'write');
+		$outputlangs->load('dict');
 
 		return array(
-			'myuser_civility' => $employee->getCivilityLabel(),
+			'myuser_civility' => $employee->civility_code ? $outputlangs->transnoentitiesnoconv('Civility'.$employee->civility_code) : '',
 			'myuser_ref_employee' => (string) $employee->ref_employee,
 			'myuser_national_registration_number' => $canseepersonalinformation ? (string) $employee->national_registration_number : '',
 			'myuser_establishment' => (string) $employee->label_establishment,
-			'myuser_weeklyhours' => (string) price2num($employee->weeklyhours),
+			'myuser_weeklyhours' => $employee->weeklyhours != '' ? price($employee->weeklyhours, 0, $outputlangs) : '',
 			'myuser_salary' => ($canseesalary && $employee->salary != '') ? price($employee->salary, 0, $outputlangs, 1, -1, -1, $conf->currency) : '',
 			'myuser_salaryextra' => ($canseesalary && $employee->salaryextra != '') ? price($employee->salaryextra, 0, $outputlangs, 1, -1, -1, $conf->currency) : '',
 		);
