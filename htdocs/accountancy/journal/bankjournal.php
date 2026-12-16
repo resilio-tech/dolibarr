@@ -245,6 +245,7 @@ $tabpay = array();
 $tabbq = array();
 $tabtp = array();
 $tabtype = array();
+$tabsclabel = array();
 $tabmoreinfo = array();
 /** @var array<int|string,string> $tabsubledgervarious Label of the subledger accounts used by miscellaneous payments */
 $tabsubledgervarious = array();
@@ -284,8 +285,15 @@ if ($result) {
 	// one line for thirdparty record = tabtp
 	// Note: tabcompany is used to store the subledger account
 	$i = 0;
+	$rowsdone = array();
 	while ($i < $num) {
 		$obj = $db->fetch_object($result);
+
+		if (isset($rowsdone[$obj->rowid.'_'.$obj->socid])) {
+			$i++;
+			continue;
+		}
+		$rowsdone[$obj->rowid.'_'.$obj->socid] = 1;
 
 		$lineisapurchase = -1;
 		$lineisasale = -1;
@@ -435,7 +443,8 @@ if ($result) {
 				}
 			}
 
-			$nbscleft = count(array_keys(array_column($links, 'type'), 'sc'));
+			$nbsclinks = count(array_keys(array_column($links, 'type'), 'sc'));
+			$nbscleft = $nbsclinks;
 			$scamountleft = $amounttouse;
 
 			// Now loop on each link of record in bank (code similar to bankentries_list.php)
@@ -509,7 +518,9 @@ if ($result) {
 					// If we fill it here to, we must concat.
 					if ($userstatic->id > 0) {
 						if ($is_sc) {
-							$tabpay[$obj->rowid]["soclib"] .= ' '.$userstatic->getNomUrl(-1, 'accountancy', 0);
+							if ($nbsclinks == 1) {
+								$tabpay[$obj->rowid]["soclib"] .= ' '.$userstatic->getNomUrl(-1, 'accountancy', 0);
+							}
 						} else {
 							$tabpay[$obj->rowid]["soclib"] = $userstatic->getNomUrl(-1, 'accountancy', 0);
 						}
@@ -579,9 +590,12 @@ if ($result) {
 						$scamountleft = (float) price2num($scamountleft - $amountofcharge, 'MT');
 
 						$tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] = isset($tabtp[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] + $amountofcharge : $amountofcharge;
+						if ($nbsclinks > 1) {
+							$tabsclabel[$obj->rowid][$tmpcharge->type_accountancy_code] = (isset($tabsclabel[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabsclabel[$obj->rowid][$tmpcharge->type_accountancy_code].' ' : '').$chargestatic->getNomUrl(1, '30');
+						}
 					}
 
-					$tabpay[$obj->rowid]["soclib"] = (empty($tabpay[$obj->rowid]["soclib"]) ? '' : $tabpay[$obj->rowid]["soclib"].' ').$chargestatic->getNomUrl(1, '30');
+					$tabpay[$obj->rowid]["soclib"] = ($nbsclinks > 1 ? '' : $chargestatic->getNomUrl(1, '30'));
 					$tabpay[$obj->rowid]["paymentscid"] = $chargestatic->id;
 				} elseif ($links[$key]['type'] == 'payment_donation') {
 					$paymentdonstatic->id = $links[$key]['url_id'];
@@ -862,7 +876,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 					$bookkeeping->numero_compte = $k;
 					$bookkeeping->label_compte = $account_label;
 
-					$bookkeeping->label_operation = $reflabel;
+					$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 					$bookkeeping->montant = $mt;
 					$bookkeeping->sens = ($mt >= 0) ? 'D' : 'C';
 					$bookkeeping->debit = ($mt >= 0 ? $mt : 0);
@@ -874,7 +888,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 
 					// No subledger_account value for the bank line but add a specific label_operation
 					$bookkeeping->subledger_account = '';
-					$bookkeeping->label_operation = $reflabel;
+					$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 					$bookkeeping->entity = $conf->entity;
 
 					$totaldebit += $bookkeeping->debit;
@@ -904,14 +918,15 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 					if ($mt) {
 						$lettering = false;
 
+						$tplabel = $tabsclabel[$key][$k] ?? ($val['soclib'] ?? '');
 						$reflabel = '';
 						if (!empty($val['lib'])) {
-							$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($val['soclib']) ? " / " : "");
+							$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($tplabel) ? " / " : "");
 						}
 						if ($tabtype[$key] == 'banktransfert') {
 							$reflabel .= dol_string_nohtmltag($langs->transnoentitiesnoconv('TransitionalAccount').' '.$account_transfer);
 						} else {
-							$reflabel .= dol_string_nohtmltag($val['soclib'] ?? '');
+							$reflabel .= dol_string_nohtmltag($tplabel);
 						}
 
 						$bookkeeping = new BookKeeping($db);
@@ -921,7 +936,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 						$bookkeeping->fk_doc = (int) $key;
 						$bookkeeping->fk_docdet = $val["fk_bank"];
 
-						$bookkeeping->label_operation = $reflabel;
+						$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 						$bookkeeping->montant = $mt;
 						$bookkeeping->sens = ($mt < 0) ? 'D' : 'C';
 						$bookkeeping->debit = ($mt < 0 ? -$mt : 0);
@@ -1046,7 +1061,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 								$bookkeeping->label_compte = $accountingaccountsuspense->label;
 							}
 						}
-						$bookkeeping->label_operation = $reflabel;
+						$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 						$bookkeeping->entity = $conf->entity;
 
 						$totaldebit += $bookkeeping->debit;
@@ -1266,14 +1281,15 @@ if ($action == 'exportcsv' && $user->hasRight('accounting', 'bind', 'write')) {	
 		if (is_array($tabtp[$key])) {
 			foreach ($tabtp[$key] as $k => $mt) {
 				if ($mt) {
+					$tplabel = $tabsclabel[$key][$k] ?? ($val['soclib'] ?? '');
 					$reflabel = '';
 					if (!empty($val['lib'])) {
-						$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($val['soclib']) ? " / " : "");
+						$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($tplabel) ? " / " : "");
 					}
 					if ($tabtype[$key] == 'banktransfert') {
 						$reflabel .= dol_string_nohtmltag($langs->transnoentitiesnoconv('TransitionalAccount').' '.$account_transfer);
 					} else {
-						$reflabel .= dol_string_nohtmltag($val['soclib'] ?? '');
+						$reflabel .= dol_string_nohtmltag($tplabel);
 					}
 
 					print '"'.$key.'"'.$sep;
@@ -1560,14 +1576,15 @@ if (empty($action) || $action == 'view') {
 		if (is_array($tabtp[$key])) {
 			foreach ($tabtp[$key] as $k => $mt) {
 				if ($mt) {
+					$tplabel = $tabsclabel[$key][$k] ?? ($val['soclib'] ?? '');
 					$reflabel = '';
 					if (!empty($val['lib'])) {
-						$reflabel .= $val['lib'].(!empty($val['soclib']) ? " / " : "");
+						$reflabel .= $val['lib'].(!empty($tplabel) ? " / " : "");
 					}
 					if ($tabtype[$key] == 'banktransfert') {
 						$reflabel .= $langs->trans('TransitionalAccount').' '.$account_transfer;
 					} else {
-						$reflabel .= isset($val['soclib']) ? $val['soclib'] : "";
+						$reflabel .= $tplabel;
 					}
 
 					print '<!-- Thirdparty bank.rowid='.$key.'=accounting_bookkeeping.fk_doc (accounting_bookkeeping.doc_type=\'bank\') type='.$tabpay[$key]['type'].' ref='.$tabpay[$key]['ref'].' -->';
