@@ -2462,7 +2462,8 @@ class BonPrelevement extends CommonObject
 							$currency = $requestcurrency;
 							$amountincurrency = $requestamountincurrency;
 						}
-						$sepapayment = ($this->sepa_schema_version != '9' || ($currency == 'EUR' && in_array(strtoupper(substr(preg_replace('/\s/', '', $iban), 0, 2)), getCountriesInSEPA())));
+						$ibancountry = strtoupper(substr(preg_replace('/\s/', '', $iban), 0, 2));
+						$sepapayment = ($this->sepa_schema_version != '9' || ($currency == 'EUR' && in_array($ibancountry, getCountriesInSEPA()) && !in_array($ibancountry, array('CH', 'LI'))));
 						$paymentgroup = ($sepapayment ? 'SEPA' : $currency);
 
 						$refobj = $obj->reffac;
@@ -2661,13 +2662,13 @@ class BonPrelevement extends CommonObject
 	 * 	ISO 20022 usage guidelines (EPC153-22 v2.1, mandatory in the EU from November 15, 2026):
 	 * 	structured elements (PstCd, TwnNm, Ctry) combined with a single AdrLine for the street.
 	 * 	Elements are output in the order imposed by the XSD PostalAddress6 (pain.001.001.03 / pain.008.001.02)
-	 * 	and PostalAddress24 (pain.001.001.09): PstCd?, TwnNm, Ctry, AdrLine?.
-	 * 	For pain.001.001.09, a street longer than 70 chars continues on a second AdrLine.
+	 * 	and PostalAddress24 (pain.001.001.09): StrtNm?, PstCd?, TwnNm, Ctry, AdrLine?.
+	 * 	For pain.001.001.09 the address is fully structured, the street goes into StrtNm instead of AdrLine.
 	 * 	TwnNm and Ctry are mandatory inside PstlAdr: when the town or the country code is empty,
 	 * 	the whole block is omitted (this method returns an empty string) and a warning is logged.
-	 * 	PstCd is output only when the zip is not empty, and AdrLine only when the address is not empty.
+	 * 	PstCd is output only when the zip is not empty, and the street only when the address is not empty.
 	 *
-	 *	@param	string	$address			Street address (into AdrLine, max 70 chars)
+	 *	@param	string	$address			Street address (into AdrLine, or StrtNm for pain.001.001.09, max 70 chars)
 	 *	@param	string	$zip				ZIP code (into PstCd, max 16 chars, optional)
 	 *	@param	string	$town				Town name (into TwnNm, max 35 chars, mandatory else block omitted)
 	 *	@param	string	$country_code		Country code ISO 3166-1 alpha 2 (into Ctry, mandatory else block omitted)
@@ -2694,24 +2695,18 @@ class BonPrelevement extends CommonObject
 		}
 
 		$XML_ADR = $indent . '<PstlAdr>' . $CrLf;
+		$street = self::sepaEscapeXML(dol_trunc(dol_string_nospecial(dol_string_unaccent(strtr((string) $address, array(chr(13) => ", ", chr(10) => ""))), ' '), 70, 'right', 'UTF-8', 1));
+		if ($street != '' && $this->sepa_schema_version == '9') {
+			$XML_ADR .= $indent . '	<StrtNm>' . $street . '</StrtNm>' . $CrLf;
+		}
 		$zip = dol_string_nospecial(dol_string_unaccent((string) $zip), ' ');
 		if (trim($zip) != '') {
 			$XML_ADR .= $indent . '	<PstCd>' . self::sepaEscapeXML(dol_trunc($zip, 16, 'right', 'UTF-8', 1)) . '</PstCd>' . $CrLf;
 		}
 		$XML_ADR .= $indent . '	<TwnNm>' . self::sepaEscapeXML(dol_trunc($town, 35, 'right', 'UTF-8', 1)) . '</TwnNm>' . $CrLf;
 		$XML_ADR .= $indent . '	<Ctry>' . dolEscapeXML($country_code) . '</Ctry>' . $CrLf;
-		$addressline1 = strtr((string) $address, array(chr(13) => ", ", chr(10) => ""));
-		if (trim($addressline1)) {
-			$addressline = dol_string_nospecial(dol_string_unaccent($addressline1), ' ');
-			if ($this->sepa_schema_version == '9') {
-				$addresslines = explode("\n", wordwrap($addressline, 70, "\n", true));
-				$XML_ADR .= $indent . '	<AdrLine>' . self::sepaEscapeXML($addresslines[0]) . '</AdrLine>' . $CrLf;
-				if (!empty($addresslines[1])) {
-					$XML_ADR .= $indent . '	<AdrLine>' . self::sepaEscapeXML($addresslines[1]) . '</AdrLine>' . $CrLf;
-				}
-			} else {
-				$XML_ADR .= $indent . '	<AdrLine>' . self::sepaEscapeXML(dol_trunc($addressline, 70, 'right', 'UTF-8', 1)) . '</AdrLine>' . $CrLf;
-			}
+		if ($street != '' && $this->sepa_schema_version != '9') {
+			$XML_ADR .= $indent . '	<AdrLine>' . $street . '</AdrLine>' . $CrLf;
 		}
 		$XML_ADR .= $indent . '</PstlAdr>' . $CrLf;
 
@@ -3007,7 +3002,15 @@ class BonPrelevement extends CommonObject
 				// Add EndToEndId. Must be a unique ID for each payment (for example by including bank, buyer or seller, date, checksum)
 				$XML_CREDITOR .= '					<EndToEndId>' . ((getDolGlobalString('PRELEVEMENT_END_TO_END') != "") ? getDolGlobalString("PRELEVEMENT_END_TO_END") : ('CT-' . dol_trunc($row_idfac . '-' . $row_ref, 20, 'right', 'UTF-8', 1)) . '-' . $Rowing) . '</EndToEndId>' . $CrLf; // ISO20022 states that EndToEndId has a MaxLength of 35 characters
 				$XML_CREDITOR .= '				</PmtId>' . $CrLf;
-				if (!empty($this->sepa_xml_pti_in_ctti)) {
+				if (!empty($this->sepa_xml_pti_in_ctti) && $this->sepa_schema_version == '9') {
+					if ($row_sepa) {
+						$XML_CREDITOR .= '				<PmtTpInf>' . $CrLf;
+						$XML_CREDITOR .= '					<SvcLvl>' . $CrLf;
+						$XML_CREDITOR .= '						<Cd>SEPA</Cd>' . $CrLf;
+						$XML_CREDITOR .= '					</SvcLvl>' . $CrLf;
+						$XML_CREDITOR .= '				</PmtTpInf>' . $CrLf;
+					}
+				} elseif (!empty($this->sepa_xml_pti_in_ctti)) {
 					$XML_CREDITOR .= '				<PmtTpInf>' . $CrLf;
 
 					// Can be 'NORM' for normal or 'HIGH' for high priority level
@@ -3309,7 +3312,15 @@ class BonPrelevement extends CommonObject
 				//$XML_SEPA_INFO .= '			<BtchBookg>False</BtchBookg>'.$CrLf;
 				$XML_SEPA_INFO .= '			<NbOfTxs>' . $nombre . '</NbOfTxs>' . $CrLf;
 				$XML_SEPA_INFO .= '			<CtrlSum>' . $total . '</CtrlSum>' . $CrLf;
-				if (!empty($this->sepa_xml_pti_in_ctti) && !empty($format) && $paymentgroup == 'SEPA') {	// @TODO Using $format (FRST ou RCUR) in a section for a Credit Transfer looks strange.
+				if ($this->sepa_schema_version == '9') {
+					if (empty($this->sepa_xml_pti_in_ctti) && $paymentgroup == 'SEPA') {
+						$XML_SEPA_INFO .= '			<PmtTpInf>' . $CrLf;
+						$XML_SEPA_INFO .= '				<SvcLvl>' . $CrLf;
+						$XML_SEPA_INFO .= '					<Cd>SEPA</Cd>' . $CrLf;
+						$XML_SEPA_INFO .= '				</SvcLvl>' . $CrLf;
+						$XML_SEPA_INFO .= '			</PmtTpInf>' . $CrLf;
+					}
+				} elseif (!empty($this->sepa_xml_pti_in_ctti) && !empty($format) && $paymentgroup == 'SEPA') {	// @TODO Using $format (FRST ou RCUR) in a section for a Credit Transfer looks strange.
 					$XML_SEPA_INFO .= '			<PmtTpInf>' . $CrLf;
 					$XML_SEPA_INFO .= '				<SvcLvl>' . $CrLf;
 					$XML_SEPA_INFO .= '					<Cd>SEPA</Cd>' . $CrLf;

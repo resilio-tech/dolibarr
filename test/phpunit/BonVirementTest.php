@@ -69,6 +69,8 @@ class BonVirementTest extends CommonClassTest
 	const XSD_PAIN_001_V9 = __DIR__.'/../assets/xsd/pain.001.001.09.xsd';
 	const XSD_PAIN_001_V9_CH = __DIR__.'/../assets/xsd/pain.001.001.09.ch.03.xsd';
 	const IBAN_CH         = 'CH9300762011623852957';
+	const IBAN_DE         = 'DE89370400440532013000';
+	const IBAN_POSTFINANCE = 'CH0309000000250090342';
 	const QRIBAN_CH       = 'CH4431999123000889012';
 	const QRREFERENCE     = '210000000003139471430009017';
 	const BIC_CH          = 'UBSWCHZH80A';
@@ -602,7 +604,7 @@ class BonVirementTest extends CommonClassTest
 	 * testGenerateWithSepaSchemaVersion9
 	 *
 	 * With PAYMENTBYBANKTRANSFER_SEPA_SCHEMA_VERSION=9 the file is a pain.001.001.09 that passes the ISO and the
-	 * Swiss SPS schemas, a long street continues on a second AdrLine and an invoice paid to a QR-IBAN carries its
+	 * Swiss SPS schemas, the street goes into StrtNm cut at 70 chars and an invoice paid to a QR-IBAN carries its
 	 * QR reference.
 	 *
 	 * @return void
@@ -642,10 +644,10 @@ class BonVirementTest extends CommonClassTest
 		$this->assertCount(1, $xml->xpath('//ns:PmtInf/ns:ReqdExctnDt/ns:Dt'));
 		$this->assertCount(1, $xml->xpath('//ns:DbtrAgt/ns:FinInstnId/ns:BICFI'));
 
-		$adrlines = $xml->xpath('//ns:CdtTrfTxInf[ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_CH.'"]/ns:Cdtr/ns:PstlAdr/ns:AdrLine');
-		$this->assertCount(2, $adrlines, 'A street longer than 70 chars must continue on a second AdrLine');
-		$this->assertSame('Avenue de la Gare 12 Batiment B troisieme etage porte de gauche apres', (string) $adrlines[0]);
-		$this->assertSame('l ascenseur', (string) $adrlines[1]);
+		$street = $xml->xpath('//ns:CdtTrfTxInf[ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_CH.'"]/ns:Cdtr/ns:PstlAdr/ns:StrtNm');
+		$this->assertCount(1, $street);
+		$this->assertSame('Avenue de la Gare 12 Batiment B troisieme etage porte de gauche apres', (string) $street[0]);
+		$this->assertCount(0, $xml->xpath('//ns:AdrLine'));
 
 		$qrr = $xml->xpath('//ns:CdtTrfTxInf[ns:CdtrAcct/ns:Id/ns:IBAN="'.self::QRIBAN_CH.'"]/ns:RmtInf/ns:Strd/ns:CdtrRefInf');
 		$this->assertCount(1, $qrr, 'The invoice paid to a QR-IBAN must carry its QR reference');
@@ -728,7 +730,7 @@ class BonVirementTest extends CommonClassTest
 			$this->assertSame('DEBT', $account->getSepaChargeBearer());
 
 			$this->setCompanyAddressForVersion9();
-			$socid = $this->createSwissSupplier('BonVirementTest CompanyF', 'Rue du Lac 3', self::IBAN_CH);
+			$socid = $this->createSwissSupplier('BonVirementTest CompanyF', 'Rue du Lac 3', self::IBAN_DE);
 
 			$facEUR = $this->createValidatedSupplierInvoice($socid, 100.0);
 			$facUSD = $this->createValidatedSupplierInvoice($socid, 100.0, 'USD', 1.1);
@@ -845,7 +847,7 @@ class BonVirementTest extends CommonClassTest
 
 		try {
 			$this->setCompanyAddressForVersion9();
-			$socid = $this->createSwissSupplier('BonVirementTest CompanyE', 'Rue du Lac 2', self::IBAN_CH);
+			$socid = $this->createSwissSupplier('BonVirementTest CompanyE', 'Rue du Lac 2', self::IBAN_DE);
 
 			$facEUR = $this->createValidatedSupplierInvoice($socid, 100.0);
 			$facUSD = $this->createValidatedSupplierInvoice($socid, 100.0, 'USD', 1.1);
@@ -907,6 +909,72 @@ class BonVirementTest extends CommonClassTest
 			} else {
 				$conf->modules['multicurrency'] = $savmodmulticurrency;
 			}
+		}
+	}
+
+	/**
+	 * testSwissEURAccount
+	 *
+	 * A EUR account at PostFinance gets a pain.001.001.09 file whatever format it is set to. The EUR payment to a
+	 * German IBAN is a SEPA payment with its service level, the one to a Swiss IBAN is a domestic payment without it,
+	 * the service level is never on both levels and the creditor address is structured.
+	 *
+	 * @return void
+	 */
+	public function testSwissEURAccount()
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		$this->setCompanyAddressForVersion9();
+		$conf->global->PAYMENTBYBANKTRANSFER_SEPA_SCHEMA_VERSION = '3';
+
+		$account = new Account($db);
+		$account->ref = 'BONVIR-PFEUR';
+		$account->label = 'BonVirementTest PostFinance EUR';
+		$account->country_id = 6;
+		$account->date_solde = dol_now();
+		$account->iban = self::IBAN_POSTFINANCE;
+		$account->bic = 'POFICHBEXXX';
+		$account->owner_name = 'TestCorp';
+		$account->currency_code = 'EUR';
+		$account->sepa_transfer_schema_version = '3';
+		$this->assertGreaterThan(0, $account->create($user), $account->errorsToString());
+		$this->assertSame('9', $account->getSepaTransferSchemaVersion());
+
+		$socidDE = $this->createSwissSupplier('BonVirementTest CompanyDE', 'Hauptstrasse 5', self::IBAN_DE);
+		$socidCH = $this->createSwissSupplier('BonVirementTest CompanyCH', 'Rue du Lac 5', self::IBAN_CH);
+
+		foreach (array(0, 1) as $ptiinctti) {
+			$account->pti_in_ctti = $ptiinctti;
+			$this->assertGreaterThan(0, $account->update($user), $account->errorsToString());
+
+			$demDEId = $this->createPaymentRequest($this->createValidatedSupplierInvoice($socidDE, 100.0), 100.0);
+			$demCHId = $this->createPaymentRequest($this->createValidatedSupplierInvoice($socidCH, 200.0), 200.0);
+
+			$bon = new BonPrelevement($db);
+			$result = $bon->create('', '', 'real', 'ALL', 0, 0, 'bank-transfer', array($demDEId, $demCHId), $account->id);
+			$this->assertGreaterThanOrEqual(0, $result, 'BonPrelevement::create() failed: '.$bon->error.' '.implode(', ', $bon->invoice_in_error));
+
+			$this->assertXmlValidAgainst($bon->filename, self::XSD_PAIN_001_V9);
+			$this->assertXmlValidAgainst($bon->filename, self::XSD_PAIN_001_V9_CH);
+
+			$xml = simplexml_load_file($bon->filename);
+			$xml->registerXPathNamespace('ns', 'urn:iso:std:iso:20022:tech:xsd:pain.001.001.09');
+			$pmtinfDE = '//ns:PmtInf[ns:CdtTrfTxInf/ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_DE.'"]';
+			$pmtinfCH = '//ns:PmtInf[ns:CdtTrfTxInf/ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_CH.'"]';
+
+			$this->assertCount(1, $xml->xpath($pmtinfDE.'//ns:SvcLvl[ns:Cd="SEPA"]'), 'pti_in_ctti='.$ptiinctti);
+			$this->assertCount($ptiinctti ? 0 : 1, $xml->xpath($pmtinfDE.'/ns:PmtTpInf'), 'pti_in_ctti='.$ptiinctti);
+			$this->assertSame('SLEV', (string) $xml->xpath($pmtinfDE.'/ns:ChrgBr')[0]);
+			$this->assertCount(0, $xml->xpath($pmtinfCH.'//ns:SvcLvl'), 'pti_in_ctti='.$ptiinctti);
+			$this->assertSame('SHAR', (string) $xml->xpath($pmtinfCH.'/ns:ChrgBr')[0]);
+			$this->assertCount(0, $xml->xpath('//ns:InstrPrty'));
+			$this->assertCount(0, $xml->xpath('//ns:AdrLine'));
+			$this->assertSame('Hauptstrasse 5', (string) $xml->xpath($pmtinfDE.'//ns:Cdtr/ns:PstlAdr/ns:StrtNm')[0]);
 		}
 	}
 

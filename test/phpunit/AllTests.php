@@ -268,6 +268,8 @@ class AllTests
 		$suite->addTestSuite('CompanyBankAccountTest');
 		require_once dirname(__FILE__).'/BonPrelevementTest.php';
 		$suite->addTestSuite('BonPrelevementTest');
+		require_once dirname(__FILE__).'/BonVirementTest.php';
+		$suite->addTestSuite('BonVirementTest');
 
 		require_once dirname(__FILE__).'/ChargeSocialesTest.php';
 		$suite->addTestSuite('ChargeSocialesTest');

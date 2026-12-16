@@ -193,7 +193,7 @@ AlreadyOneBankAccount=un compte bancaire est déjà défini
 SEPAXMLPlacePaymentTypeInformationInCreditTransfertransactionInformation=Variante du fichier SEPA
 SEPAXMLPlacePaymentTypeInformationInCreditTransfertransactionInformationHelp=Oui = Stocker le « Type de paiement » dans la section « Virement de crédit » du fichier SEPA<br><br>Lors de la génération d'un fichier XML SEPA pour les virements, la section "PaymentTypeInformation" peut désormais être placée dans la section "CreditTransferTransactionInformation" (au lieu de la section "Payment"). Nous vous recommandons fortement de laisser cette case décochée pour placer PaymentTypeInformation au niveau Payment, car toutes les banques ne l'accepteront pas nécessairement au niveau CreditTransferTransactionInformation. Contactez votre banque avant de placer PaymentTypeInformation au niveau CreditTransferTransactionInformation.
 CreditTransferFileFormat=Format du fichier de virement
-CreditTransferFileFormatHelp=Format des fichiers de virement créés depuis ce compte. Les banques suisses attendent pain.001.001.09 (Swiss Payment Standards).
+CreditTransferFileFormatHelp=Format des fichiers de virement créés depuis ce compte. Un compte dans une banque suisse ou liechtensteinoise utilise toujours pain.001.001.09 (Swiss Payment Standards), le seul format que ces banques acceptent depuis novembre 2026.
 CreditTransferFileFormatOfSetup=Comme la configuration : %s
 ToCreateRelatedRecordIntoBank=Pour créer un enregistrement bancaire associé manquant
 XNewLinesConciliated=%s nouvelle(s) ligne(s) rapprochée(s)
@@ -213,7 +213,7 @@ ErrorPaymentReferenceOfAccountTooLong=La référence de paiement est trop longue
 ErrorPaymentReferenceOfAccountNotValid=La référence de paiement RF n'est pas valide : les chiffres de contrôle ne correspondent pas
 ErrorQRReferenceNotValid=La référence QR n'est pas valide : elle doit avoir 27 chiffres et son dernier chiffre doit correspondre au chiffre de contrôle
 CreditTransferChargeBearer=Frais des virements hors SEPA
-CreditTransferChargeBearerHelp=Qui paie les frais bancaires des virements qui ne sont pas en EUR vers un IBAN de la zone SEPA (pain.001.001.09 uniquement). Les paiements SEPA sont toujours partagés entre les deux parties (SLEV).
+CreditTransferChargeBearerHelp=Qui paie les frais bancaires des virements qui ne sont pas en EUR vers un IBAN de la zone SEPA hors Suisse et Liechtenstein (pain.001.001.09 uniquement). Les paiements SEPA sont toujours partagés entre les deux parties (SLEV).
 CreditTransferChargeBearerSHAR=Partagés, chaque partie paie les frais de sa banque
 CreditTransferChargeBearerDEBT=Tous les frais sont à notre charge
 CreditTransferChargeBearerCRED=Tous les frais sont à la charge du bénéficiaire

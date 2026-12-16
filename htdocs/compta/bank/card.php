@@ -899,7 +899,7 @@ if ($action == 'create') {
 					print(empty($object->pti_in_ctti) ? $langs->trans("No") : $langs->trans("Yes"));
 					print "</td></tr>\n";
 					print '<tr><td>'.$form->textwithpicto($langs->trans("CreditTransferFileFormat"), $langs->trans("CreditTransferFileFormatHelp")).'</td><td>';
-					print $sepatransferschemaversions[$object->sepa_transfer_schema_version] ?? $sepatransferschemaversions[''];
+					print $sepatransferschemaversionlabels[$object->getSepaTransferSchemaVersion()];
 					print "</td></tr>\n";
 				}
 			}

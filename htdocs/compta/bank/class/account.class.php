@@ -533,11 +533,15 @@ class Account extends CommonObject
 
 	/**
 	 * Return the version of the credit transfer file made from this account, the one of the setup when the account has none.
+	 * An account at a Swiss or Liechtenstein bank always gets pain.001.001.09.
 	 *
 	 * @return string	One of self::SEPA_TRANSFER_SCHEMA_VERSIONS
 	 */
 	public function getSepaTransferSchemaVersion()
 	{
+		if (in_array(strtoupper(substr(preg_replace('/\s/', '', (string) $this->iban), 0, 2)), array('CH', 'LI'), true)) {
+			return '9';
+		}
 		if (in_array($this->sepa_transfer_schema_version, self::SEPA_TRANSFER_SCHEMA_VERSIONS, true)) {
 			return $this->sepa_transfer_schema_version;
 		}
