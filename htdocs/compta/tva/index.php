@@ -312,6 +312,11 @@ if ($refresh === true) {
 
 		$x_coll = tax_by_rate('vat', $db, $y, 0, 0, 0, $modetax, 'sell', $m);
 		$x_paye = tax_by_rate('vat', $db, $y, 0, 0, 0, $modetax, 'buy', $m);
+		foreach ($x_paye as $my_paye_rate => $paye) {
+			if (!empty($paye['reverse_charge_rate'])) {
+				$x_coll[$my_paye_rate] = $paye;
+			}
+		}
 
 		$x_both = array();
 		//now, from these two arrays, get another array with one rate per line

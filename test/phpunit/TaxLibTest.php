@@ -154,6 +154,72 @@ class TaxLibTest extends PHPUnit\Framework\TestCase
 	}
 
 	/**
+	 * Supplier invoices with reverse charge get one block per reverse charge rate, with the VAT booked in accounting.
+	 *
+	 * @return void
+	 */
+	public function testReverseChargeSupplierInvoicesByRate(): void
+	{
+		global $db, $conf, $mysoc;
+		if (isModEnabled('multicompany')) {
+			$this->markTestSkipped('This fixture uses an isolated entity without Multicompany sharing.');
+		}
+		$savedconf = $conf;
+		$savedcountrycode = $mysoc->country_code;
+		$conf = clone $conf;
+		$conf->global = clone $conf->global;
+		$conf->entity = 90040373;
+		$conf->global->TAX_MODE_BUY_PRODUCT = 'invoice';
+		$conf->global->MAIN_MAX_DECIMALS_TOT = 2;
+		$mysoc->country_code = 'FR';
+		$db->begin();
+		try {
+			$this->assertNotFalse($db->query('INSERT INTO '.MAIN_DB_PREFIX."c_tva (fk_pays, taux, entity, active) SELECT rowid, 20, ".((int) $conf->entity).", 1 FROM ".MAIN_DB_PREFIX."c_country WHERE code = 'FR'"), (string) $db->lasterror());
+			$this->assertNotFalse($db->query('INSERT INTO '.MAIN_DB_PREFIX."societe (nom, entity) VALUES ('Reverse charge supplier', ".((int) $conf->entity).')'), (string) $db->lasterror());
+			$socid = $db->last_insert_id(MAIN_DB_PREFIX.'societe');
+			$this->assertNotFalse($db->query('INSERT INTO '.MAIN_DB_PREFIX."product (ref, entity, label, fk_product_type, tva_tx) VALUES ('TEST160-PRODUCT', ".((int) $conf->entity).", 'Product at 10%', 0, 10)"), (string) $db->lasterror());
+			$productid = $db->last_insert_id(MAIN_DB_PREFIX.'product');
+			foreach (array(1 => array(array('NULL', 18356.38), array($productid, 1000)), 0 => array(array('NULL', 500))) as $reversecharge => $lines) {
+				$sql = 'INSERT INTO '.MAIN_DB_PREFIX.'facture_fourn (ref, entity, type, fk_soc, fk_statut, datef, vat_reverse_charge)';
+				$sql .= " VALUES ('TEST160-".$reversecharge."', ".((int) $conf->entity).', 0, '.((int) $socid).", 1, '2100-01-01', ".$reversecharge.')';
+				$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+				$invoiceid = $db->last_insert_id(MAIN_DB_PREFIX.'facture_fourn');
+				foreach ($lines as $line) {
+					$sql = 'INSERT INTO '.MAIN_DB_PREFIX.'facture_fourn_det (fk_facture_fourn, fk_product, product_type, tva_tx, total_ht, tva, total_ttc)';
+					$sql .= ' VALUES ('.((int) $invoiceid).', '.$line[0].', 0, 0, '.$line[1].', 0, '.$line[1].')';
+					$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+				}
+			}
+
+			$report = tax_by_rate('vat', $db, 0, 0, 0, 0, 0, 'buy');
+			$this->assertIsArray($report);
+			$this->assertCount(3, $report);
+			$this->assertSame('20', $report['RC 20']['reverse_charge_rate']);
+			$this->assertEquals(18356.38, $report['RC 20']['totalht']);
+			$this->assertEquals(3671.28, $report['RC 20']['vat']);
+			$this->assertEquals(array(3671.28), $report['RC 20']['vat_list']);
+			$this->assertSame('10', $report['RC 10']['reverse_charge_rate']);
+			$this->assertEquals(1000, $report['RC 10']['totalht']);
+			$this->assertEquals(100, $report['RC 10']['vat']);
+			$zerorate = $report['0.000'];
+			$this->assertArrayNotHasKey('reverse_charge_rate', $zerorate);
+			$this->assertEquals(500, $zerorate['totalht']);
+			$this->assertEquals(0, $zerorate['vat']);
+
+			$mysoc->country_code = 'CH';
+			$report = tax_by_rate('vat', $db, 0, 0, 0, 0, 0, 'buy');
+			$this->assertIsArray($report);
+			$this->assertCount(1, $report);
+			$this->assertEquals(19856.38, $report['0.000']['totalht']);
+			$this->assertEquals(0, $report['0.000']['vat']);
+		} finally {
+			$db->rollback();
+			$conf = $savedconf;
+			$mysoc->country_code = $savedcountrycode;
+		}
+	}
+
+	/**
 	 * Create cumulative or incremental lines, with two partial payments per invoice.
 	 *
 	 * @param int $productType Product or service
