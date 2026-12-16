@@ -610,6 +610,7 @@ UPDATE llx_expensereport_det SET multicurrency_code = (SELECT multicurrency_code
 -- Bank accounts of users: an empty currency is the company currency, and each user has one default bank account per currency
 UPDATE llx_user_rib SET currency_code = (SELECT __DECRYPT('value')__ FROM llx_const WHERE __DECRYPT('name')__ = 'MAIN_MONNAIE' AND entity = llx_user_rib.entity) WHERE currency_code IS NULL OR currency_code = '';
 UPDATE llx_user_rib SET default_rib = 1 WHERE rowid IN (SELECT rowid FROM (SELECT MIN(rowid) as rowid FROM llx_user_rib GROUP BY fk_user, currency_code HAVING MAX(default_rib) = 0) as tmp);
+
 -- Column is boolean on fresh installs but stayed integer on PostgreSQL databases migrated before v19 (broken VPGSQL line in migration 18.0.0-19.0.0), align the type so the boolean field can be written
 -- VPGSQL8.2 ALTER TABLE llx_asset_depreciation_options_economic ALTER COLUMN accelerated_depreciation_option DROP DEFAULT, ALTER COLUMN accelerated_depreciation_option TYPE boolean USING accelerated_depreciation_option::integer <> 0, ALTER COLUMN accelerated_depreciation_option SET DEFAULT false;
 
