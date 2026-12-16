@@ -154,8 +154,8 @@ if (empty($reshook)) {
 			// getDolGlobalString('PRELEVEMENT_CODE_BANQUE') and getDolGlobalString('PRELEVEMENT_CODE_GUICHET') should be empty (we don't use them anymore)
 			$result = $bprev->create(getDolGlobalString('PRELEVEMENT_CODE_BANQUE'), getDolGlobalString('PRELEVEMENT_CODE_GUICHET'), $mode, $format, $executiondate, 0, $type, $toselect, $id_bankaccount, $sourcetype, $currency);
 			$noneselectedincurrency = ($type == 'bank-transfer' && $result == 0 && empty($bprev->invoice_in_error));
-			if ($type == 'bank-transfer' && !$noneselectedincurrency && $id_bankaccount != getDolGlobalInt($default_account)) {
-				$res = dolibarr_set_const($db, $default_account, $id_bankaccount, 'chaine', 0, '', $conf->entity); // Set as default
+			if ($type == 'bank-transfer' && $result > 0) {
+				dolibarr_set_const($db, $default_account, $id_bankaccount, 'chaine', 0, '', $conf->entity);
 			}
 
 			if ($result < 0) {
@@ -278,15 +278,90 @@ if ($type) {
 }
 
 
+$pricetowithdraw = 0;
 if (!$forusers) {
 	$nb = $bprev->nbOfInvoiceToPay($type);  // @phan-suppress-current-line PhanPluginSuspiciousParamPosition
-	$pricetowithdraw = $bprev->SommeAPrelever($type);  // @phan-suppress-current-line PhanPluginSuspiciousParamPosition
+	if ($type != 'bank-transfer') {
+		$pricetowithdraw = $bprev->SommeAPrelever($type);  // @phan-suppress-current-line PhanPluginSuspiciousParamPosition
+	}
 } else {
 	$nb = $bprev->nbOfInvoiceToPay($type, $sourcetype);  // @phan-suppress-current-line PhanPluginSuspiciousParamPosition
-	$pricetowithdraw = $bprev->SommeAPrelever($type, $sourcetype);  // @phan-suppress-current-line PhanPluginSuspiciousParamPosition
 }
 if ($nb < 0) {
 	dol_print_error($db, $bprev->error);
+}
+
+$sqlrequestfields = " pd.rowid as request_row_id, pd.date_demande, pd.amount, pd.fk_societe_rib as soc_rib_id";
+$sqlrequestfields .= ", COALESCE(NULLIF(pd.multicurrency_code, ''), '".$db->escape(getDolCurrency())."') as request_currency";
+$sqlrequestfields .= ", CASE WHEN COALESCE(pd.multicurrency_code, '') = '' THEN pd.amount ELSE pd.multicurrency_amount END as amount_in_currency";
+if (!$forusers) {
+	$sql = "SELECT f.ref, f.rowid, f.total_ttc, s.nom as name, s.rowid as socid,";
+	if ($type == 'bank-transfer') {
+		$sql .= " f.ref_supplier,";
+	}
+	$sql .= $sqlrequestfields;
+	if ($type == 'bank-transfer') {
+		$sql .= " FROM ".MAIN_DB_PREFIX."facture_fourn as f,";
+	} else {
+		$sql .= " FROM ".MAIN_DB_PREFIX."facture as f,";
+	}
+	$sql .= " ".MAIN_DB_PREFIX."societe as s,";
+	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
+	$sql .= " WHERE s.rowid = f.fk_soc";
+	$sql .= " AND f.entity IN (".getEntity('invoice').")";
+	if (!getDolGlobalString('WITHDRAWAL_ALLOW_ANY_INVOICE_STATUS')) {
+		$sql .= " AND f.fk_statut = ".Facture::STATUS_VALIDATED;
+	}
+	//$sql .= " AND pd.amount > 0";
+	$sql .= " AND f.total_ttc > 0"; // Avoid credit notes
+	$sql .= " AND pd.traite = 0";
+	$sql .= " AND pd.ext_payment_id IS NULL";
+	if ($type == 'bank-transfer') {
+		$sql .= " AND pd.fk_facture_fourn = f.rowid";
+	} else {
+		$sql .= " AND pd.fk_facture = f.rowid";
+	}
+	if ($socid > 0) {
+		$sql .= " AND f.fk_soc = ".((int) $socid);
+	}
+} elseif ($sourcetype == 'salary') {
+	$sql = "SELECT s.ref, s.rowid, s.amount, CONCAT(u.lastname, ' ', u.firstname) as name, u.rowid as uid,";
+	$sql .= $sqlrequestfields;
+	$sql .= " FROM ".MAIN_DB_PREFIX."salary as s,";
+	$sql .= " ".MAIN_DB_PREFIX."user as u,";
+	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
+	$sql .= " WHERE s.fk_user = u.rowid";
+	$sql .= " AND s.entity IN (".getEntity('salary').")";
+	/*if (empty($conf->global->WITHDRAWAL_ALLOW_ANY_INVOICE_STATUS)) {
+		$sql .= " AND s.fk_statut = ".Facture::STATUS_VALIDATED;
+	}*/
+	$sql .= " AND s.amount > 0";
+	$sql .= " AND pd.traite = 0";
+	$sql .= " AND pd.ext_payment_id IS NULL";
+	$sql .= " AND s.rowid = pd.fk_salary AND s.paye = ".Salary::STATUS_UNPAID;
+	$sql .= " AND pd.traite = 0";
+} else {
+	$sql = "SELECT e.ref, e.rowid, CONCAT(u.lastname, ' ', u.firstname) as name, u.rowid as uid,";
+	$sql .= $sqlrequestfields;
+	$sql .= " FROM ".MAIN_DB_PREFIX."expensereport as e,";
+	$sql .= " ".MAIN_DB_PREFIX."user as u,";
+	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
+	$sql .= " WHERE e.fk_user_author = u.rowid";
+	$sql .= " AND e.entity IN (".getEntity('expensereport').")";
+	$sql .= " AND e.fk_statut = ".ExpenseReport::STATUS_APPROVED;
+	$sql .= " AND e.paid = 0";
+	$sql .= " AND pd.traite = 0";
+	$sql .= " AND pd.ext_payment_id IS NULL";
+	$sql .= " AND e.rowid = pd.fk_expensereport";
+}
+
+$totalpercurrency = array();
+if ($type == 'bank-transfer') {
+	$sql .= " ORDER BY request_currency, request_row_id";
+	$resql = $db->query($sql);
+	while ($obj = $db->fetch_object($resql)) {
+		$totalpercurrency[$obj->request_currency] = ($totalpercurrency[$obj->request_currency] ?? 0) + $obj->amount_in_currency;
+	}
 }
 
 print '<div class="fichecenter">';
@@ -309,13 +384,19 @@ print '<td class="nowraponall">';
 print dol_escape_htmltag((string) $nb);
 print '</td></tr>';
 
-if ($type != 'bank-transfer') {
-	print '<tr><td>'.$langs->trans("AmountTotal").'</td>';
-	print '<td class="amount nowraponall">';
+print '<tr><td>'.$langs->trans("AmountTotal").'</td>';
+print '<td class="amount nowraponall">';
+if ($type == 'bank-transfer') {
+	$amountspercurrency = array();
+	foreach ($totalpercurrency as $currencycode => $currencytotal) {
+		$amountspercurrency[] = price($currencytotal, 0, $langs, 1, -1, -1, $currencycode);
+	}
+	print implode('<br>', $amountspercurrency);
+} else {
 	print price($pricetowithdraw, 0, $langs, 1, -1, -1, $conf->currency);
-	print '</td>';
-	print '</tr>';
 }
+print '</td>';
+print '</tr>';
 
 print '</table>';
 
@@ -404,79 +485,6 @@ print '<br>';
 /*
  * Invoices waiting for withdraw
  */
-$sqlrequestfields = " pd.rowid as request_row_id, pd.date_demande, pd.amount, pd.fk_societe_rib as soc_rib_id";
-$sqlrequestfields .= ", COALESCE(NULLIF(pd.multicurrency_code, ''), '".$db->escape(getDolCurrency())."') as request_currency";
-$sqlrequestfields .= ", CASE WHEN COALESCE(pd.multicurrency_code, '') = '' THEN pd.amount ELSE pd.multicurrency_amount END as amount_in_currency";
-if (!$forusers) {
-	$sql = "SELECT f.ref, f.rowid, f.total_ttc, s.nom as name, s.rowid as socid,";
-	if ($type == 'bank-transfer') {
-		$sql .= " f.ref_supplier,";
-	}
-	$sql .= $sqlrequestfields;
-	if ($type == 'bank-transfer') {
-		$sql .= " FROM ".MAIN_DB_PREFIX."facture_fourn as f,";
-	} else {
-		$sql .= " FROM ".MAIN_DB_PREFIX."facture as f,";
-	}
-	$sql .= " ".MAIN_DB_PREFIX."societe as s,";
-	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
-	$sql .= " WHERE s.rowid = f.fk_soc";
-	$sql .= " AND f.entity IN (".getEntity('invoice').")";
-	if (!getDolGlobalString('WITHDRAWAL_ALLOW_ANY_INVOICE_STATUS')) {
-		$sql .= " AND f.fk_statut = ".Facture::STATUS_VALIDATED;
-	}
-	//$sql .= " AND pd.amount > 0";
-	$sql .= " AND f.total_ttc > 0"; // Avoid credit notes
-	$sql .= " AND pd.traite = 0";
-	$sql .= " AND pd.ext_payment_id IS NULL";
-	if ($type == 'bank-transfer') {
-		$sql .= " AND pd.fk_facture_fourn = f.rowid";
-	} else {
-		$sql .= " AND pd.fk_facture = f.rowid";
-	}
-	if ($socid > 0) {
-		$sql .= " AND f.fk_soc = ".((int) $socid);
-	}
-} elseif ($sourcetype == 'salary') {
-	$sql = "SELECT s.ref, s.rowid, s.amount, CONCAT(u.lastname, ' ', u.firstname) as name, u.rowid as uid,";
-	$sql .= $sqlrequestfields;
-	$sql .= " FROM ".MAIN_DB_PREFIX."salary as s,";
-	$sql .= " ".MAIN_DB_PREFIX."user as u,";
-	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
-	$sql .= " WHERE s.fk_user = u.rowid";
-	$sql .= " AND s.entity IN (".getEntity('salary').")";
-	/*if (empty($conf->global->WITHDRAWAL_ALLOW_ANY_INVOICE_STATUS)) {
-		$sql .= " AND s.fk_statut = ".Facture::STATUS_VALIDATED;
-	}*/
-	$sql .= " AND s.amount > 0";
-	$sql .= " AND pd.traite = 0";
-	$sql .= " AND pd.ext_payment_id IS NULL";
-	$sql .= " AND s.rowid = pd.fk_salary AND s.paye = ".Salary::STATUS_UNPAID;
-	$sql .= " AND pd.traite = 0";
-} else {
-	$sql = "SELECT e.ref, e.rowid, CONCAT(u.lastname, ' ', u.firstname) as name, u.rowid as uid,";
-	$sql .= $sqlrequestfields;
-	$sql .= " FROM ".MAIN_DB_PREFIX."expensereport as e,";
-	$sql .= " ".MAIN_DB_PREFIX."user as u,";
-	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
-	$sql .= " WHERE e.fk_user_author = u.rowid";
-	$sql .= " AND e.entity IN (".getEntity('expensereport').")";
-	$sql .= " AND e.fk_statut = ".ExpenseReport::STATUS_APPROVED;
-	$sql .= " AND e.paid = 0";
-	$sql .= " AND pd.traite = 0";
-	$sql .= " AND pd.ext_payment_id IS NULL";
-	$sql .= " AND e.rowid = pd.fk_expensereport";
-}
-
-$totalpercurrency = array();
-if ($type == 'bank-transfer') {
-	$sql .= " ORDER BY request_currency, request_row_id";
-	$resql = $db->query($sql);
-	while ($obj = $db->fetch_object($resql)) {
-		$totalpercurrency[$obj->request_currency] = ($totalpercurrency[$obj->request_currency] ?? 0) + $obj->amount_in_currency;
-	}
-}
-
 $nbtotalofrecords = '';
 if (!getDolGlobalInt('MAIN_DISABLE_FULL_SCANLIST')) {
 	$result = $db->query($sql);
