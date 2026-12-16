@@ -479,7 +479,7 @@ class doc_generic_user_odt extends ModelePDFUser
 			'myuser_ref_employee' => (string) $employee->ref_employee,
 			'myuser_national_registration_number' => $canseepersonalinformation ? (string) $employee->national_registration_number : '',
 			'myuser_establishment' => (string) $employee->label_establishment,
-			'myuser_weeklyhours' => $employee->weeklyhours != '' ? price($employee->weeklyhours, 0, $outputlangs) : '',
+			'myuser_weeklyhours' => $employee->weeklyhours != '' ? price($employee->weeklyhours, 0, $outputlangs, 1, 0) : '',
 			'myuser_salary' => ($canseesalary && $employee->salary != '') ? price($employee->salary, 0, $outputlangs, 1, -1, -1, $conf->currency) : '',
 			'myuser_salaryextra' => ($canseesalary && $employee->salaryextra != '') ? price($employee->salaryextra, 0, $outputlangs, 1, -1, -1, $conf->currency) : '',
 		);

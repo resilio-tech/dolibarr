@@ -111,7 +111,7 @@ class DocGenericUserOdtTest extends CommonClassTest
 		$this->assertSame('EMP-42', $keys['myuser_ref_employee']);
 		$this->assertSame('756.1234.5678.97', $keys['myuser_national_registration_number']);
 		$this->assertSame('Geneva office', $keys['myuser_establishment']);
-		$this->assertSame('42,50', $keys['myuser_weeklyhours']);
+		$this->assertSame('42,5', $keys['myuser_weeklyhours']);
 		$this->assertSame(price(5000, 0, $outputlangs, 1, -1, -1, $conf->currency), $keys['myuser_salary']);
 		$this->assertSame(price(400, 0, $outputlangs, 1, -1, -1, $conf->currency), $keys['myuser_salaryextra']);
 	}
@@ -154,7 +154,7 @@ class DocGenericUserOdtTest extends CommonClassTest
 		$keys = $generator->getSubstitutionarrayEmployee($this->getEmployee(), $langs);
 
 		$this->assertSame('EMP-42', $keys['myuser_ref_employee']);
-		$this->assertSame(price(42.5, 0, $langs), $keys['myuser_weeklyhours']);
+		$this->assertSame(price(42.5, 0, $langs, 1, 0), $keys['myuser_weeklyhours']);
 		$this->assertSame('', $keys['myuser_national_registration_number']);
 		$this->assertSame('', $keys['myuser_salary']);
 		$this->assertSame('', $keys['myuser_salaryextra']);
