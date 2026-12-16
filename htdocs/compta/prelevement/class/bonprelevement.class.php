@@ -2118,6 +2118,7 @@ class BonPrelevement extends CommonObject
 		if ($type == 'bank-transfer') {
 			$account = new Account($this->db);
 			$account->fetch($fk_bank_account);
+			$this->emetteur_iban = $account->iban;
 			$this->sepa_schema_version = $account->getSepaTransferSchemaVersion();
 		} else {
 			$this->sepa_schema_version = (getDolGlobalString('PRELEVEMENT_SEPA_SCHEMA_VERSION') == '8' ? '8' : '2');

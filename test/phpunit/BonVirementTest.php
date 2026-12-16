@@ -982,6 +982,19 @@ class BonVirementTest extends CommonClassTest
 			$this->assertCount(0, $xml->xpath('//ns:AdrLine'));
 			$this->assertSame('Hauptstrasse 5', (string) $xml->xpath($pmtinfDE.'//ns:Cdtr/ns:PstlAdr/ns:StrtNm')[0]);
 		}
+
+		$fetched = new BonPrelevement($db);
+		$this->assertGreaterThan(0, $fetched->fetch($bon->id));
+		$fetched->filename = $bon->filename;
+		$this->assertGreaterThanOrEqual(0, $fetched->generate('ALL', 0, 'bank-transfer', $account->id), (string) $fetched->error);
+
+		$this->assertXmlValidAgainst($fetched->filename, self::XSD_PAIN_001_V9_CH);
+		$xml = simplexml_load_file($fetched->filename);
+		$xml->registerXPathNamespace('ns', 'urn:iso:std:iso:20022:tech:xsd:pain.001.001.09');
+		$pmtinfCH = '//ns:PmtInf[ns:CdtTrfTxInf/ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_CH.'"]';
+		$this->assertCount(0, $xml->xpath($pmtinfCH.'//ns:SvcLvl'), 'A file generated again from a fetched order keeps the CH payment domestic');
+		$this->assertSame('SHAR', (string) $xml->xpath($pmtinfCH.'/ns:ChrgBr')[0]);
+		$this->assertCount(0, $xml->xpath('//ns:AdrLine'));
 	}
 
 	/**
