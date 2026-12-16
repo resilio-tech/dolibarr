@@ -564,7 +564,13 @@ if ($result) {
 						$chargestatic->type_code = $tmpcharge->type_code;
 						$chargestatic->type_accountancy_code = $tmpcharge->type_accountancy_code;
 
-						$tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] = isset($tabtp[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] + $amounttouse : $amounttouse;
+						$sqlpart = "SELECT SUM(CASE WHEN fk_charge = ".((int) $chargestatic->id)." THEN amount ELSE 0 END) as part, SUM(amount) as total";
+						$sqlpart .= " FROM ".MAIN_DB_PREFIX."paiementcharge";
+						$sqlpart .= " WHERE fk_bank = ".((int) $obj->rowid);
+						$objpart = $db->fetch_object($db->query($sqlpart));
+						$amountofcharge = empty($objpart->total) ? $amounttouse : $amounttouse * $objpart->part / $objpart->total;
+
+						$tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] = isset($tabtp[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] + $amountofcharge : $amountofcharge;
 					}
 
 					$tabpay[$obj->rowid]["soclib"] = $chargestatic->getNomUrl(1, '30');
@@ -1816,9 +1822,9 @@ function getSourceDocRef($val, $typerecord)
 		$sqlmid .= " WHERE s.rowid=".((int) $val["paymentsalid"]);
 		$ref = $langs->transnoentitiesnoconv("SalaryPayment");
 	} elseif ($typerecord == 'sc') {
-		$sqlmid = 'SELECT sc.rowid as ref';
+		$sqlmid = 'SELECT sc.fk_charge as ref';
 		$sqlmid .= " FROM ".MAIN_DB_PREFIX."paiementcharge as sc";
-		$sqlmid .= " WHERE sc.rowid=".((int) $val["paymentscid"]);
+		$sqlmid .= " WHERE sc.fk_bank = ".((int) $val["fk_bank"]);
 		$ref = $langs->transnoentitiesnoconv("SocialContribution");
 	} elseif ($typerecord == 'payment_vat') {
 		$sqlmid = 'SELECT pv.fk_tva as ref';	// paymentvatid is the id of the payment, the ref is the id of the VAT declaration it pays

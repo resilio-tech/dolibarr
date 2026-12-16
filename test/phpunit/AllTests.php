@@ -269,6 +269,8 @@ class AllTests
 		require_once dirname(__FILE__).'/BonPrelevementTest.php';
 		$suite->addTestSuite('BonPrelevementTest');
 
+		require_once dirname(__FILE__).'/PaymentSocialContributionTest.php';
+		$suite->addTestSuite('PaymentSocialContributionTest');
 		require_once dirname(__FILE__).'/ChargeSocialesTest.php';
 		$suite->addTestSuite('ChargeSocialesTest');
 		require_once dirname(__FILE__).'/HolidayTest.php';

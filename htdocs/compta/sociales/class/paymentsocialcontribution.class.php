@@ -106,6 +106,11 @@ class PaymentSocialContribution extends CommonObject
 	public $amounts = array(); // Array of amounts
 
 	/**
+	 * @var array<int,int>	Id of the payment line created for each social contribution, by id of social contribution
+	 */
+	public $paymentids = array();
+
+	/**
 	 * @var int ID
 	 */
 	public $fk_typepaiement;
@@ -229,48 +234,38 @@ class PaymentSocialContribution extends CommonObject
 
 		$this->db->begin();
 
-		if ($totalamount != 0) {
+		foreach ($this->amounts as $contribid => $amount) {
+			if ($amount == 0) {
+				continue;
+			}
+
 			$sql = "INSERT INTO ".MAIN_DB_PREFIX."paiementcharge (fk_charge, datec, datep, amount,";
 			$sql .= " fk_typepaiement, num_paiement, note, fk_user_creat, fk_bank)";
-			$sql .= " VALUES (".((int) $this->chid).", '".$this->db->idate($now)."',";
+			$sql .= " VALUES (".((int) $contribid).", '".$this->db->idate($now)."',";
 			$sql .= " '".$this->db->idate($this->datepaye)."',";
-			$sql .= " ".((float) $totalamount).",";
+			$sql .= " ".((float) $amount).",";
 			$sql .= " ".((int) $this->paiementtype).", '".$this->db->escape($this->num_payment)."', '".$this->db->escape($this->note)."', ".((int) $user->id).",";
 			$sql .= " 0)";
 
 			$resql = $this->db->query($sql);
-			if ($resql) {
-				$this->id = $this->db->last_insert_id(MAIN_DB_PREFIX."paiementcharge");
-
-				// Insert amounts / invoices array
-				foreach ($this->amounts as $key => $amount) {
-					$contribid = $key;
-					if (is_numeric($amount) && $amount != 0) {
-						$amount = (float) price2num($amount);
-
-						// If we want to closed paid invoices
-						if ($closepaidcontrib) {
-							$contrib = new ChargeSociales($this->db);
-							$contrib->fetch($contribid);
-							$paiement = $contrib->getSommePaiement();
-							//$creditnotes=$contrib->getSumCreditNotesUsed();
-							$creditnotes = 0;
-							//$deposits=$contrib->getSumDepositsUsed();
-							$deposits = 0;
-							$alreadypayed = (float) price2num($paiement + $creditnotes + $deposits, 'MT');
-							$remaintopay = (float) price2num($contrib->amount - $paiement - $creditnotes - $deposits, 'MT');
-							if ($remaintopay == 0) {
-								$result = $contrib->setPaid($user);
-							} else {
-								dol_syslog("Remain to pay for conrib ".$contribid." not null. We do nothing.");
-							}
-						}
-					}
-				}
-			} else {
+			if (!$resql) {
 				$error++;
+				break;
+			}
+			$this->paymentids[$contribid] = $this->db->last_insert_id(MAIN_DB_PREFIX."paiementcharge");
+
+			if ($closepaidcontrib) {
+				$contrib = new ChargeSociales($this->db);
+				$contrib->fetch($contribid);
+				$remaintopay = (float) price2num($contrib->amount - $contrib->getSommePaiement(), 'MT');
+				if ($remaintopay == 0) {
+					$contrib->setPaid($user);
+				} else {
+					dol_syslog("Remain to pay for conrib ".$contribid." not null. We do nothing.");
+				}
 			}
 		}
+		$this->id = (int) reset($this->paymentids);
 
 		if (!$error) {
 			$result = $this->call_trigger('PAYMENTSOCIALCONTRIBUTION_CREATE', $user);
@@ -279,7 +274,7 @@ class PaymentSocialContribution extends CommonObject
 			}
 		}
 
-		if ($totalamount != 0 && !$error) {
+		if (!$error) {
 			$this->amount = $totalamount;
 			$this->total = $totalamount; // deprecated
 			$this->db->commit();
@@ -468,7 +463,11 @@ class PaymentSocialContribution extends CommonObject
 
 		if (!$error) {
 			$sql = "DELETE FROM ".MAIN_DB_PREFIX."paiementcharge";
-			$sql .= " WHERE rowid=".((int) $this->id);
+			if ($this->bank_line > 0) {
+				$sql .= " WHERE fk_bank = ".((int) $this->bank_line);
+			} else {
+				$sql .= " WHERE rowid = ".((int) $this->id);
+			}
 
 			dol_syslog(get_class($this)."::delete", LOG_DEBUG);
 			$resql = $this->db->query($sql);
@@ -630,25 +629,16 @@ class PaymentSocialContribution extends CommonObject
 					$error++;
 				}
 
-				// Add link 'payment', 'payment_supplier', 'payment_sc' in bank_url between payment and bank transaction
-				$url = '';
-				if ($mode == 'payment_sc') {
-					$url = DOL_URL_ROOT.'/compta/payment_sc/card.php?id=';
-				}
-				if ($url) {
-					$result = $acc->add_url_line($bank_line_id, $this->id, $url, '(paiement)', $mode);
+				foreach ($this->paymentids as $contribid => $paymentid) {
+					$result = $acc->add_url_line($bank_line_id, $paymentid, DOL_URL_ROOT.'/compta/payment_sc/card.php?id=', '(paiement)', $mode);
 					if ($result <= 0) {
 						$error++;
 						$this->setErrorsFromObject($acc);
 					}
-				}
 
-				// Add link 'company' in bank_url between invoice and bank transaction (for each invoice concerned by payment)
-				$linkaddedforthirdparty = array();
-				foreach ($this->amounts as $key => $value) {
 					if ($mode == 'payment_sc') {
 						$socialcontrib = new ChargeSociales($this->db);
-						$socialcontrib->fetch($key);
+						$socialcontrib->fetch($contribid);
 						$result = $acc->add_url_line($bank_line_id, $socialcontrib->id, DOL_URL_ROOT.'/compta/charges.php?id=', $socialcontrib->type_label.(($socialcontrib->lib && $socialcontrib->lib != $socialcontrib->type_label) ? ' ('.$socialcontrib->lib.')' : ''), 'sc');
 						if ($result <= 0) {
 							$this->setErrorsFromObject($acc);
@@ -699,7 +689,7 @@ class PaymentSocialContribution extends CommonObject
 	public function update_fk_bank($id_bank)
 	{
 		// phpcs:enable
-		$sql = "UPDATE ".MAIN_DB_PREFIX."paiementcharge SET fk_bank = ".((int) $id_bank)." WHERE rowid = ".((int) $this->id);
+		$sql = "UPDATE ".MAIN_DB_PREFIX."paiementcharge SET fk_bank = ".((int) $id_bank)." WHERE rowid IN (".$this->db->sanitize(implode(',', $this->paymentids)).")";
 
 		dol_syslog(get_class($this)."::update_fk_bank", LOG_DEBUG);
 		$result = $this->db->query($sql);

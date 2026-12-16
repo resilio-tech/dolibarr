@@ -146,7 +146,14 @@ print '<tr><td>'.$langs->trans('Mode').'</td><td>'.$langs->trans("PaymentType".$
 print '<tr><td>'.$langs->trans('Numero').'</td><td>'.dol_escape_htmltag($object->num_payment).'</td></tr>';
 
 // Amount
-print '<tr><td>'.$langs->trans('Amount').'</td><td>'.price($object->amount, 0, $langs, 1, -1, -1, $conf->currency).'</td></tr>';
+$amount = $object->amount;
+if ($object->bank_line > 0) {
+	$resql = $db->query("SELECT SUM(amount) as total FROM ".MAIN_DB_PREFIX."paiementcharge WHERE fk_bank = ".((int) $object->bank_line));
+	if ($resql) {
+		$amount = $db->fetch_object($resql)->total;
+	}
+}
+print '<tr><td>'.$langs->trans('Amount').'</td><td>'.price($amount, 0, $langs, 1, -1, -1, $conf->currency).'</td></tr>';
 
 // Note
 print '<tr><td>'.$langs->trans('Note').'</td><td class="wordbreak sensiblehtmlcontent">'.dol_string_onlythesehtmltags(dol_htmlcleanlastbr($object->note_private)).'</td></tr>';
@@ -182,7 +189,11 @@ $sql = 'SELECT f.rowid as scid, f.libelle as label, f.paye, f.amount as sc_amoun
 $sql .= ' FROM '.MAIN_DB_PREFIX.'paiementcharge as pf,'.MAIN_DB_PREFIX.'chargesociales as f, '.MAIN_DB_PREFIX.'c_chargesociales as pc';
 $sql .= ' WHERE pf.fk_charge = f.rowid AND f.fk_type = pc.id';
 $sql .= ' AND f.entity = '.((int) $conf->entity);
-$sql .= ' AND pf.rowid = '.((int) $object->id);
+if ($object->bank_line > 0) {
+	$sql .= ' AND pf.fk_bank = '.((int) $object->bank_line);
+} else {
+	$sql .= ' AND pf.rowid = '.((int) $object->id);
+}
 
 dol_syslog("compta/payment_sc/card.php", LOG_DEBUG);
 $resql = $db->query($sql);

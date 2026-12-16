@@ -55,6 +55,25 @@ if ($user->socid > 0) {
 
 $charge = new ChargeSociales($db);
 
+restrictedArea($user, 'tax', $chid, 'chargesociales', 'charges');
+
+$sql = "SELECT cs.rowid, cs.libelle as label, cs.date_ech, cs.amount, c.libelle as type_label, SUM(p.amount) as alreadypaid";
+$sql .= " FROM ".MAIN_DB_PREFIX."chargesociales as cs";
+$sql .= " INNER JOIN ".MAIN_DB_PREFIX."c_chargesociales as c ON c.id = cs.fk_type";
+$sql .= " LEFT JOIN ".MAIN_DB_PREFIX."paiementcharge as p ON p.fk_charge = cs.rowid";
+$sql .= " WHERE cs.paye = 0";
+$sql .= " AND cs.entity IN (".getEntity('sc').")";
+$sql .= " GROUP BY cs.rowid, cs.libelle, cs.date_ech, cs.amount, c.libelle";
+$sql .= " ORDER BY cs.date_ech ASC, cs.rowid ASC";
+$unpaidcharges = array();
+$resql = $db->query($sql);
+if (!$resql) {
+	dol_print_error($db);
+}
+while ($obj = $db->fetch_object($resql)) {
+	$unpaidcharges[] = $obj;
+}
+
 
 /*
  * Actions
@@ -90,11 +109,10 @@ if (($action == 'add_payment' || ($action == 'confirm_paiement' && $confirm == '
 	if (!$error) {
 		$paymentid = 0;
 
-		// Read possible payments
-		foreach ($_POST as $key => $value) {
-			if (substr($key, 0, 7) == 'amount_') {
-				$other_chid = substr($key, 7);
-				$amounts[$other_chid] = (float) price2num(GETPOST($key));
+		foreach ($unpaidcharges as $unpaidcharge) {
+			$amount = (float) price2num(GETPOST('amount_'.$unpaidcharge->rowid));
+			if ($amount != 0) {
+				$amounts[$unpaidcharge->rowid] = $amount;
 			}
 		}
 
@@ -163,7 +181,6 @@ if ($action == 'create') {
 	$charge->accountid = $charge->fk_account ? $charge->fk_account : $charge->accountid;
 	$charge->paiementtype = $charge->mode_reglement_id ? $charge->mode_reglement_id : $charge->paiementtype;
 
-	$total = $charge->amount;
 	if (!empty($conf->use_javascript_ajax)) {
 		print "\n".'<script type="text/javascript">';
 
@@ -197,19 +214,6 @@ if ($action == 'create') {
 	print '<tr><td>'.$langs->trans("Period")."</td><td>".dol_print_date($charge->period, 'day')."</td></tr>\n";
 	/*print '<tr><td>'.$langs->trans("DateDue")."</td><td>".dol_print_date($charge->date_ech,'day')."</td></tr>\n";
 	print '<tr><td>'.$langs->trans("Amount")."</td><td>".price($charge->amount,0,$outputlangs,1,-1,-1,$conf->currency).'</td></tr>';*/
-
-	$sql = "SELECT sum(p.amount) as total";
-	$sql .= " FROM ".MAIN_DB_PREFIX."paiementcharge as p";
-	$sql .= " WHERE p.fk_charge = ".((int) $chid);
-	$sumpaid = 0;
-	$resql = $db->query($sql);
-	if ($resql) {
-		$obj = $db->fetch_object($resql);
-		$sumpaid = $obj->total;
-		$db->free($resql);
-	}
-	/*print '<tr><td>'.$langs->trans("AlreadyPaid").'</td><td>'.price($sumpaid,0,$outputlangs,1,-1,-1,$conf->currency).'</td></tr>';
-	print '<tr><td class="tdtop">'.$langs->trans("RemainderToPay").'</td><td>'.price($total-$sumpaid,0,$outputlangs,1,-1,-1,$conf->currency).'</td></tr>';*/
 
 	print '<tr><td class="fieldrequired">'.$langs->trans("Date").'</td><td>';
 	$datepaye = dol_mktime(12, 0, 0, GETPOSTINT("remonth"), GETPOSTINT("reday"), GETPOSTINT("reyear"));
@@ -252,14 +256,12 @@ if ($action == 'create') {
 
 
 	// List of unpaid taxes
-
-	$num = 1;
-	$i = 0;
-
 	print '<div class="div-table-responsive-no-min">'; // You can use div-table-responsive-no-min if you don't need reserved height for your table
 	print '<table class="noborder centpercent">';
 	print '<tr class="liste_titre">';
-	//print '<td>'.$langs->trans("SocialContribution").'</td>';
+	print '<td>'.$langs->trans("SocialContribution").'</td>';
+	print '<td>'.$langs->trans("Type").'</td>';
+	print '<td>'.$langs->trans("Label").'</td>';
 	print '<td class="left">'.$langs->trans("DateDue").'</td>';
 	print '<td class="right">'.$langs->trans("Amount").'</td>';
 	print '<td class="right">'.$langs->trans("AlreadyPaid").'</td>';
@@ -268,51 +270,53 @@ if ($action == 'create') {
 	print "</tr>\n";
 
 	$total = 0;
-	$total_ttc = 0;
 	$totalrecu = 0;
+	$chargestatic = new ChargeSociales($db);
 
-	while ($i < $num) {
-		$objp = $charge;
+	foreach ($unpaidcharges as $objp) {
+		$chargestatic->id = $objp->rowid;
+		$chargestatic->ref = $objp->rowid;
+		$chargestatic->label = $objp->label;
+		$chargestatic->type_label = $objp->type_label;
+		$remaintopay = (float) price2num($objp->amount - $objp->alreadypaid, 'MT');
 
 		print '<tr class="oddeven">';
+		print '<td>'.$chargestatic->getNomUrl(1).'</td>';
+		print '<td>'.dol_escape_htmltag($objp->type_label).'</td>';
+		print '<td>'.dol_escape_htmltag($objp->label).'</td>';
 
-		if ($objp->date_ech > 0) {
-			print '<td class="left">'.dol_print_date($objp->date_ech, 'day').'</td>'."\n";
+		if ($objp->date_ech) {
+			print '<td class="left">'.dol_print_date($db->jdate($objp->date_ech), 'day').'</td>'."\n";
 		} else {
 			print "<td align=\"center\"><b>!!!</b></td>\n";
 		}
 
 		print '<td class="right nowraponall"><span class="amount">'.price($objp->amount)."</span></td>";
 
-		print '<td class="right nowraponall"><span class="amount">'.price($sumpaid)."</span></td>";
+		print '<td class="right nowraponall"><span class="amount">'.price($objp->alreadypaid)."</span></td>";
 
-		print '<td class="right nowraponall"><span class="amount">'.price($objp->amount - $sumpaid)."</span></td>";
+		print '<td class="right nowraponall"><span class="amount">'.price($remaintopay)."</span></td>";
 
 		print '<td class="center nowraponall">';
-		$namef = "amount_".$objp->id;
-		$nameRemain = "remain_".$objp->id;
+		$namef = "amount_".$objp->rowid;
 		if (!empty($conf->use_javascript_ajax)) {
-			print img_picto("Auto fill", 'rightarrow.png', "class='AutoFillAmount' data-rowid='".$namef."' data-value='".($objp->amount - $sumpaid)."'");
+			print img_picto("Auto fill", 'rightarrow.png', "class='AutoFillAmount' data-rowid='".$namef."' data-value='".$remaintopay."'");
 		}
-		$remaintopay = $objp->amount - $sumpaid;
-		print '<input type=hidden class="sum_remain" name="'.$nameRemain.'" value="'.$remaintopay.'">';
-		print '<input type="text" size="8" name="'.$namef.'" id="'.$namef.'" value="'.GETPOST('amount_'.$objp->id, 'alpha').'">';
+		$amounttopay = GETPOSTISSET($namef) ? GETPOST($namef) : ($objp->rowid == $chid ? $remaintopay : 0);
+		print '<input type="text" size="8" name="'.$namef.'" id="'.$namef.'" value="'.dol_escape_htmltag((string) $amounttopay).'">';
 		print "</td>";
 
 		print "</tr>\n";
-		$total += $objp->total;
-		$total_ttc += $objp->total_ttc;
-		$totalrecu += $objp->amount;
-		$i++;
+		$total += $objp->amount;
+		$totalrecu += $objp->alreadypaid;
 	}
-	if ($i > 1) {
-		// Print total
-		print '<tr class="oddeven">';
-		print '<td colspan="2" class="left">'.$langs->trans("Total").':</td>';
-		print '<td class="right"><b>'.price($total_ttc).'</b></td>';
+	if (count($unpaidcharges) > 1) {
+		print '<tr class="liste_total">';
+		print '<td colspan="4" class="left">'.$langs->trans("Total").'</td>';
+		print '<td class="right"><b>'.price($total).'</b></td>';
 		print '<td class="right"><b>'.price($totalrecu).'</b></td>';
-		print '<td class="right"><b>'.price($total_ttc - $totalrecu).'</b></td>';
-		print '<td align="center">&nbsp;</td>';
+		print '<td class="right"><b>'.price($total - $totalrecu).'</b></td>';
+		print '<td></td>';
 		print "</tr>\n";
 	}
 
