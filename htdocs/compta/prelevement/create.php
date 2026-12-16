@@ -124,7 +124,7 @@ if (empty($reshook)) {
 		}
 		//var_dump($default_account);var_dump(getDolGlobalString($default_account));var_dump($id_bankaccount);exit;
 
-		if ($id_bankaccount != getDolGlobalInt($default_account)) {
+		if ($type != 'bank-transfer' && $id_bankaccount != getDolGlobalInt($default_account)) {
 			$res = dolibarr_set_const($db, $default_account, $id_bankaccount, 'chaine', 0, '', $conf->entity); // Set as default
 		}
 		require_once DOL_DOCUMENT_ROOT.'/compta/bank/class/account.class.php';
@@ -141,7 +141,7 @@ if (empty($reshook)) {
 			$action = '';
 			$error++;
 		}
-		if (empty($toselect)) {
+		if (empty($toselect) || ($type == 'bank-transfer' && $currency === '')) {
 			$errormessage = $langs->trans('ErrorBankTransferNoPaymentRequestSelected');
 			setEventMessages($errormessage, null, 'errors');
 			$action = '';
@@ -153,6 +153,10 @@ if (empty($reshook)) {
 		if (!$error) {
 			// getDolGlobalString('PRELEVEMENT_CODE_BANQUE') and getDolGlobalString('PRELEVEMENT_CODE_GUICHET') should be empty (we don't use them anymore)
 			$result = $bprev->create(getDolGlobalString('PRELEVEMENT_CODE_BANQUE'), getDolGlobalString('PRELEVEMENT_CODE_GUICHET'), $mode, $format, $executiondate, 0, $type, $toselect, $id_bankaccount, $sourcetype, $currency);
+			$noneselectedincurrency = ($type == 'bank-transfer' && $result == 0 && empty($bprev->invoice_in_error));
+			if ($type == 'bank-transfer' && !$noneselectedincurrency && $id_bankaccount != getDolGlobalInt($default_account)) {
+				$res = dolibarr_set_const($db, $default_account, $id_bankaccount, 'chaine', 0, '', $conf->entity); // Set as default
+			}
 
 			if ($result < 0) {
 				$mesg = '';
@@ -184,6 +188,9 @@ if (empty($reshook)) {
 					}
 					if ($type == 'bank-transfer' && $sourcetype == 'expensereport') {
 						$mesg = $langs->trans("NoExpenseReportsCouldBeWithdrawed", $format);
+					}
+					if ($noneselectedincurrency) {
+						$mesg = $langs->trans('ErrorBankTransferNoPaymentRequestSelected');
 					}
 					setEventMessages($mesg, null, 'errors');
 				}
