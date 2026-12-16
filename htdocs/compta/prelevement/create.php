@@ -50,7 +50,7 @@ require_once DOL_DOCUMENT_ROOT.'/core/lib/prelevement.lib.php';
 require_once DOL_DOCUMENT_ROOT.'/compta/bank/class/account.class.php';
 
 // Load translation files required by the page
-$langs->loadLangs(array('banks', 'categories', 'withdrawals', 'companies', 'bills'));
+$langs->loadLangs(array('banks', 'categories', 'withdrawals', 'companies', 'bills', 'errors'));
 
 // Get supervariables
 $action = GETPOST('action', 'aZ09');
@@ -115,14 +115,25 @@ if ($reshook < 0) {
 if (empty($reshook)) {
 	if ($action == 'create' && $permissiontocreate && GETPOSTISSET('createtransferrequest')) {
 		$default_account = ($type == 'bank-transfer' ? 'PAYMENTBYBANKTRANSFER_ID_BANKACCOUNT' : 'PRELEVEMENT_ID_BANKACCOUNT');
+		$currency = '';
+		if ($type == 'bank-transfer') {
+			$currency = GETPOST('createtransferrequest', 'aZ09');
+			$id_bankaccount = GETPOSTINT('id_bankaccount_'.$currency);
+			$executiondate = dol_mktime(0, 0, 0, GETPOSTINT('re'.$currency.'month'), GETPOSTINT('re'.$currency.'day'), GETPOSTINT('re'.$currency.'year'));
+			$default_account .= ($currency != getDolCurrency() ? '_'.$currency : '');
+		}
 		//var_dump($default_account);var_dump(getDolGlobalString($default_account));var_dump($id_bankaccount);exit;
 
-		if ($id_bankaccount != getDolGlobalInt($default_account)) {
-			$res = dolibarr_set_const($db, $default_account, $id_bankaccount, 'chaine', 0, '', $conf->entity); // Set as default
-		}
 		require_once DOL_DOCUMENT_ROOT.'/compta/bank/class/account.class.php';
 		$bank = new Account($db);
-		$bank->fetch(getDolGlobalInt($default_account));
+		$bank->fetch($id_bankaccount);
+		if ($type == 'bank-transfer' && $bank->currency_code != $currency) {
+			setEventMessages($langs->trans('ErrorYouTryToPayInvoicesInACurrencyFromBankWithAnotherCurrency', $currency, $bank->currency_code), null, 'errors');
+			$action = '';
+			$error++;
+		} elseif ($id_bankaccount != getDolGlobalInt($default_account)) {
+			$res = dolibarr_set_const($db, $default_account, $id_bankaccount, 'chaine', 0, '', $conf->entity); // Set as default
+		}
 		// ICS is not mandatory with payment by bank transfer
 		/*if ((empty($bank->ics) && $type !== 'bank-transfer')
 			|| (empty($bank->ics_transfer) && $type === 'bank-transfer')
@@ -145,7 +156,7 @@ if (empty($reshook)) {
 
 		if (!$error) {
 			// getDolGlobalString('PRELEVEMENT_CODE_BANQUE') and getDolGlobalString('PRELEVEMENT_CODE_GUICHET') should be empty (we don't use them anymore)
-			$result = $bprev->create(getDolGlobalString('PRELEVEMENT_CODE_BANQUE'), getDolGlobalString('PRELEVEMENT_CODE_GUICHET'), $mode, $format, $executiondate, 0, $type, $toselect, 0, $sourcetype);
+			$result = $bprev->create(getDolGlobalString('PRELEVEMENT_CODE_BANQUE'), getDolGlobalString('PRELEVEMENT_CODE_GUICHET'), $mode, $format, $executiondate, 0, $type, $toselect, $id_bankaccount, $sourcetype, $currency);
 
 			if ($result < 0) {
 				$mesg = '';
@@ -295,11 +306,13 @@ print '<td class="nowraponall">';
 print dol_escape_htmltag((string) $nb);
 print '</td></tr>';
 
-print '<tr><td>'.$langs->trans("AmountTotal").'</td>';
-print '<td class="amount nowraponall">';
-print price($pricetowithdraw, 0, $langs, 1, -1, -1, $conf->currency);
-print '</td>';
-print '</tr>';
+if ($type != 'bank-transfer') {
+	print '<tr><td>'.$langs->trans("AmountTotal").'</td>';
+	print '<td class="amount nowraponall">';
+	print price($pricetowithdraw, 0, $langs, 1, -1, -1, $conf->currency);
+	print '</td>';
+	print '</tr>';
+}
 
 print '</table>';
 
@@ -318,30 +331,24 @@ print '<input type="hidden" name="sourcetype" value="'.$sourcetype.'">';
 
 print '<div class="tabsAction">'."\n";
 
-if ($nb) {
+if (empty($executiondate)) {
+	$delayindays = 0;
+	if ($type != 'bank-transfer') {
+		$delayindays = getDolGlobalInt('PRELEVEMENT_ADDDAYS');
+	} else {
+		$delayindays = getDolGlobalInt('PAYMENTBYBANKTRANSFER_ADDDAYS');
+	}
+
+	$executiondate = dol_time_plus_duree(dol_now(), $delayindays, 'd');
+}
+
+if ($nb && $type != 'bank-transfer') {
 	if ($pricetowithdraw) {
-		$title = $langs->trans('BankToReceiveWithdraw').': ';
-		if ($type == 'bank-transfer') {
-			$title = $langs->trans('BankToPayCreditTransfer').': ';
-		}
-		print '<span class="hideonsmartphone">'.$title.'</span>';
+		print '<span class="hideonsmartphone">'.$langs->trans('BankToReceiveWithdraw').': </span>';
 		print img_picto('', 'bank_account', 'class="pictofixedwidth"');
 
-		$default_account = ($type == 'bank-transfer' ? 'PAYMENTBYBANKTRANSFER_ID_BANKACCOUNT' : 'PRELEVEMENT_ID_BANKACCOUNT');
-
-		print $form->select_comptes(getDolGlobalInt($default_account), 'id_bankaccount', 0, "(courant:=:1)", 0, '', 0, 'widthcentpercentminusx maxwidth300', 1);
+		print $form->select_comptes(getDolGlobalInt('PRELEVEMENT_ID_BANKACCOUNT'), 'id_bankaccount', 0, "(courant:=:1)", 0, '', 0, 'widthcentpercentminusx maxwidth300', 1);
 		print ' &nbsp; &nbsp; ';
-
-		if (empty($executiondate)) {
-			$delayindays = 0;
-			if ($type != 'bank-transfer') {
-				$delayindays = getDolGlobalInt('PRELEVEMENT_ADDDAYS');
-			} else {
-				$delayindays = getDolGlobalInt('PAYMENTBYBANKTRANSFER_ADDDAYS');
-			}
-
-			$executiondate = dol_time_plus_duree(dol_now(), $delayindays, 'd');
-		}
 
 		print $langs->trans('ExecutionDate').' ';
 		$datere = $executiondate;
@@ -349,47 +356,24 @@ if ($nb) {
 
 
 		if ($mysoc->isInSEPA()) {
-			$title = $langs->trans("CreateForSepa");
-			if ($type == 'bank-transfer') {
-				$title = $langs->trans("CreateSepaFileForPaymentByBankTransfer");
-			}
-
-			if ($type != 'bank-transfer') {
-				print '<select name="format">';
-				print '<option value="FRST"'.($format == 'FRST' ? ' selected="selected"' : '').'>'.$langs->trans('SEPAFRST').'</option>';
-				print '<option value="RCUR"'.($format == 'RCUR' ? ' selected="selected"' : '').'>'.$langs->trans('SEPARCUR').'</option>';
-				print '</select>';
-			}
-			print '<input type="submit" class="butAction margintoponly marginbottomonly" name="createtransferrequest" value="'.$title.'"/>';
+			print '<select name="format">';
+			print '<option value="FRST"'.($format == 'FRST' ? ' selected="selected"' : '').'>'.$langs->trans('SEPAFRST').'</option>';
+			print '<option value="RCUR"'.($format == 'RCUR' ? ' selected="selected"' : '').'>'.$langs->trans('SEPARCUR').'</option>';
+			print '</select>';
+			print '<input type="submit" class="butAction margintoponly marginbottomonly" name="createtransferrequest" value="'.$langs->trans("CreateForSepa").'"/>';
 		} else {
-			$title = $langs->trans("CreateAll");
-			if ($type == 'bank-transfer') {
-				$title = $langs->trans("CreateFileForPaymentByBankTransfer");
-			}
 			print '<input type="hidden" name="format" value="ALL">'."\n";
-			print '<input type="submit" class="butAction margintoponly marginbottomonly" name="createtransferrequest" value="'.$title.'">'."\n";
+			print '<input type="submit" class="butAction margintoponly marginbottomonly" name="createtransferrequest" value="'.$langs->trans("CreateAll").'">'."\n";
 		}
 	} else {
 		if ($mysoc->isInSEPA()) {
-			$title = $langs->trans("CreateForSepaFRST");
-			if ($type == 'bank-transfer') {
-				$title = $langs->trans("CreateSepaFileForPaymentByBankTransfer");
-			}
-			print '<a class="butActionRefused classfortooltip margintoponly marginbottomonly" href="#" title="'.$langs->trans("AmountMustBePositive").'">'.$title."</a>\n";
-
-			if ($type != 'bank-transfer') {
-				$title = $langs->trans("CreateForSepaRCUR");
-				print '<a class="butActionRefused classfortooltip margintoponly marginbottomonly" href="#" title="'.$langs->trans("AmountMustBePositive").'">'.$title."</a>\n";
-			}
+			print '<a class="butActionRefused classfortooltip margintoponly marginbottomonly" href="#" title="'.$langs->trans("AmountMustBePositive").'">'.$langs->trans("CreateForSepaFRST")."</a>\n";
+			print '<a class="butActionRefused classfortooltip margintoponly marginbottomonly" href="#" title="'.$langs->trans("AmountMustBePositive").'">'.$langs->trans("CreateForSepaRCUR")."</a>\n";
 		} else {
-			$title = $langs->trans("CreateAll");
-			if ($type == 'bank-transfer') {
-				$title = $langs->trans("CreateFileForPaymentByBankTransfer");
-			}
-			print '<a class="butActionRefused classfortooltip margintoponly marginbottomonly" href="#">'.$title."</a>\n";
+			print '<a class="butActionRefused classfortooltip margintoponly marginbottomonly" href="#">'.$langs->trans("CreateAll")."</a>\n";
 		}
 	}
-} else {
+} elseif (!$nb) {
 	$titlefortab = $langs->transnoentitiesnoconv("StandingOrders");
 	$title = $langs->trans("CreateAll");
 	if ($type == 'bank-transfer') {
@@ -417,12 +401,15 @@ print '<br>';
 /*
  * Invoices waiting for withdraw
  */
+$sqlrequestfields = " pd.rowid as request_row_id, pd.date_demande, pd.amount, pd.fk_societe_rib as soc_rib_id";
+$sqlrequestfields .= ", COALESCE(NULLIF(pd.multicurrency_code, ''), '".$db->escape(getDolCurrency())."') as request_currency";
+$sqlrequestfields .= ", CASE WHEN COALESCE(pd.multicurrency_code, '') = '' THEN pd.amount ELSE pd.multicurrency_amount END as amount_in_currency";
 if (!$forusers) {
 	$sql = "SELECT f.ref, f.rowid, f.total_ttc, s.nom as name, s.rowid as socid,";
 	if ($type == 'bank-transfer') {
 		$sql .= " f.ref_supplier,";
 	}
-	$sql .= " pd.rowid as request_row_id, pd.date_demande, pd.amount, pd.fk_societe_rib as soc_rib_id";
+	$sql .= $sqlrequestfields;
 	if ($type == 'bank-transfer') {
 		$sql .= " FROM ".MAIN_DB_PREFIX."facture_fourn as f,";
 	} else {
@@ -449,7 +436,7 @@ if (!$forusers) {
 	}
 } elseif ($sourcetype == 'salary') {
 	$sql = "SELECT s.ref, s.rowid, s.amount, CONCAT(u.lastname, ' ', u.firstname) as name, u.rowid as uid,";
-	$sql .= " pd.rowid as request_row_id, pd.date_demande, pd.amount, pd.fk_societe_rib as soc_rib_id";
+	$sql .= $sqlrequestfields;
 	$sql .= " FROM ".MAIN_DB_PREFIX."salary as s,";
 	$sql .= " ".MAIN_DB_PREFIX."user as u,";
 	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
@@ -465,7 +452,7 @@ if (!$forusers) {
 	$sql .= " AND pd.traite = 0";
 } else {
 	$sql = "SELECT e.ref, e.rowid, CONCAT(u.lastname, ' ', u.firstname) as name, u.rowid as uid,";
-	$sql .= " pd.rowid as request_row_id, pd.date_demande, pd.amount, pd.fk_societe_rib as soc_rib_id";
+	$sql .= $sqlrequestfields;
 	$sql .= " FROM ".MAIN_DB_PREFIX."expensereport as e,";
 	$sql .= " ".MAIN_DB_PREFIX."user as u,";
 	$sql .= " ".MAIN_DB_PREFIX."prelevement_demande as pd";
@@ -476,6 +463,15 @@ if (!$forusers) {
 	$sql .= " AND pd.traite = 0";
 	$sql .= " AND pd.ext_payment_id IS NULL";
 	$sql .= " AND e.rowid = pd.fk_expensereport";
+}
+
+$totalpercurrency = array();
+if ($type == 'bank-transfer') {
+	$sql .= " ORDER BY request_currency, request_row_id";
+	$resql = $db->query($sql);
+	while ($obj = $db->fetch_object($resql)) {
+		$totalpercurrency[$obj->request_currency] = ($totalpercurrency[$obj->request_currency] ?? 0) + $obj->amount_in_currency;
+	}
 }
 
 $nbtotalofrecords = '';
@@ -595,8 +591,25 @@ if ($resql) {
 			require_once DOL_DOCUMENT_ROOT.'/salaries/class/salary.class.php';
 		}
 
+		$currentcurrency = '';
 		while ($i < $num && $i < $limit) {
 			$obj = $db->fetch_object($resql);
+			if ($type == 'bank-transfer' && $obj->request_currency != $currentcurrency) {
+				$currentcurrency = $obj->request_currency;
+				print '<tr class="liste_titre">';
+				print '<td colspan="'.(($conf->main_checkbox_left_column ? 1 : 0) + ($forusers ? 3 : 4)).'">';
+				print '<span class="marginrightonly bold">'.$currentcurrency.'</span>';
+				print '<span class="hideonsmartphone">'.$langs->trans('BankToPayCreditTransfer').': </span>';
+				print img_picto('', 'bank_account', 'class="pictofixedwidth"');
+				print $form->select_comptes(getDolGlobalInt('PAYMENTBYBANKTRANSFER_ID_BANKACCOUNT'.($currentcurrency != getDolCurrency() ? '_'.$currentcurrency : '')), 'id_bankaccount_'.$currentcurrency, 0, "(courant:=:1) AND (currency_code:=:'".$currentcurrency."')", 0, '', 0, 'maxwidth300', 1);
+				print ' &nbsp; '.$langs->trans('ExecutionDate').' ';
+				print $form->selectDate($executiondate, 're'.$currentcurrency);
+				print ' <button type="submit" class="butAction margintoponly marginbottomonly" name="createtransferrequest" value="'.$currentcurrency.'">'.$langs->trans('CreateFileForPaymentByBankTransfer').'</button>';
+				print '</td>';
+				print '<td class="right amount">'.price($totalpercurrency[$currentcurrency], 0, $langs, 1, -1, -1, $currentcurrency).'</td>';
+				print '<td'.($conf->main_checkbox_left_column ? '' : ' colspan="2"').'></td>';
+				print '</tr>';
+			}
 			if (!$forusers) {
 				$bac = new CompanyBankAccount($db);	// Must include the new in loop so the fetch is clean
 				$bac->fetch($obj->soc_rib_id ?? 0, '', $obj->socid);
@@ -708,7 +721,11 @@ if ($resql) {
 
 			// Amount
 			print '<td class="right amount">';
-			print price($obj->amount, 0, $langs, 0, 0, -1, $conf->currency);
+			if ($type == 'bank-transfer') {
+				print price($obj->amount_in_currency, 0, $langs, 0, 0, -1, $obj->request_currency);
+			} else {
+				print price($obj->amount, 0, $langs, 0, 0, -1, $conf->currency);
+			}
 			print '</td>';
 			// Date
 			print '<td class="right">';
