@@ -421,8 +421,10 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 			}
 		}
 	}
+	$hasreversecharge = false;
 	foreach ($x_paye as $my_paye_rate => $paye) {
 		if (!empty($paye['reverse_charge_rate'])) {
+			$hasreversecharge = true;
 			$x_coll[$my_paye_rate] = $paye;
 			$x_both[$my_paye_rate]['coll'] = $x_both[$my_paye_rate]['paye'];
 			unset($x_paye[$my_paye_rate]);
@@ -445,7 +447,8 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 	print '<tr class="liste_titre">';
 	print '<td class="left">' . $elementcust . '</td>';
 	print '<td class="left">' . $langs->trans("DateInvoice") . '</td>';
-	if (getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'payment') {
+	if (getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'payment'
+		|| ($hasreversecharge && (getDolGlobalString('TAX_MODE_BUY_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_BUY_SERVICE') == 'payment'))) {
 		print '<td class="left">' . $langs->trans("DatePayment") . '</td>';
 	} else {
 		print '<td></td>';
@@ -567,7 +570,7 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 					print '<td class="left">' . dol_print_date($fields['datef'], 'day') . '</td>';
 
 					// Payment date
-					if (getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'payment') {
+					if (getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_SERVICE') == 'payment') {
 						print '<td class="left">' . dol_print_date($fields['datep'], 'day') . '</td>';
 					} else {
 						print '<td></td>';

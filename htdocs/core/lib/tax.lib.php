@@ -780,6 +780,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$invoicefieldref = 'ref';
 	}
 	$vatreversechargefield = ($direction == 'buy' ? 'f.vat_reverse_charge' : '0');
+	$keepreversechargesql = ($type == 'vat' && $direction == 'buy' ? " OR (f.vat_reverse_charge = 1 AND f.total_tva = 0)" : '');
 
 	if (strpos($type, 'localtax') === 0) {
 		$f_rate = $type.'_tx';
@@ -806,7 +807,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " s.code_client as company_customer_code, s.code_fournisseur as company_supplier_code,";
 		$sql .= " s.code_compta as company_customer_accounting_code, s.code_compta_fournisseur as company_supplier_accounting_code,";
 		$sql .= " s.status as company_status, s.tva_intra as company_tva_intra,";
-		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge,";
+		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge, f.total_tva as ftotal_vat,";
 		$sql .= " 0 as payment_id, '' as payment_ref, 0 as payment_amount,";
 		$sql .= " '' as datep";
 		$sql .= " FROM ".MAIN_DB_PREFIX.$db->sanitize($invoicetable)." as f";
@@ -845,7 +846,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " AND (d.product_type = 0"; // Limit to products
 		$sql .= " AND d.date_start is null AND d.date_end IS NULL)"; // enhance detection of products
 		if (getDolGlobalString('MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS')) {
-			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0)";
+			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0".$keepreversechargesql.")";
 		}
 		$sql .= " ORDER BY d.rowid, d.".$db->sanitize($fk_facture);
 	} else {
@@ -858,7 +859,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " s.code_client as company_customer_code, s.code_fournisseur as company_supplier_code,";
 		$sql .= " s.code_compta as company_customer_accounting_code, s.code_compta_fournisseur as company_supplier_accounting_code,";
 		$sql .= " s.status as company_status, s.tva_intra as company_tva_intra,";
-		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge,";
+		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge, f.total_tva as ftotal_vat,";
 		$sql .= " pf.".$db->sanitize($fk_payment)." as payment_id, pf.amount as payment_amount,";
 		$sql .= " pa.datep as datep, pa.ref as payment_ref";
 		$sql .= " FROM ".MAIN_DB_PREFIX.$db->sanitize($invoicetable)." as f";
@@ -887,7 +888,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " AND (d.product_type = 0"; // Limit to products
 		$sql .= " AND d.date_start is null AND d.date_end IS NULL)"; // enhance detection of products
 		if (getDolGlobalString('MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS')) {
-			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0)";
+			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0".$keepreversechargesql.")";
 		}
 		$sql .= " ORDER BY d.rowid, d.".$db->sanitize($fk_facture).", pf.rowid";
 	}
@@ -915,7 +916,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 			if ($f_rate == 'tva_tx' && !empty($assoc['vat_src_code']) && !preg_match('/\(/', $rate_key)) {
 				$rate_key .= ' (' . $assoc['vat_src_code'] . ')';
 			}
-			if ($type == 'vat' && accountingVatReverseChargeIsBooked((int) $assoc['vat_reverse_charge'])) {
+			if ($type == 'vat' && accountingVatReverseChargeIsBooked((int) $assoc['vat_reverse_charge']) && (float) $assoc['ftotal_vat'] == 0) {
 				$reversechargevat = accountingReverseChargeVat($assoc['product_buy_vat'], $assoc['product_buy_default_vat_code']);
 				$reversechargerate = price2num($reversechargevat['rate']).($reversechargevat['code'] ? ' ('.$reversechargevat['code'].')' : '');
 				$rate_key = 'RC '.$reversechargerate;
@@ -1006,7 +1007,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " s.code_client as company_customer_code, s.code_fournisseur as company_supplier_code,";
 		$sql .= " s.code_compta as company_customer_accounting_code, s.code_compta_fournisseur as company_supplier_accounting_code,";
 		$sql .= " s.status as company_status, s.tva_intra as company_tva_intra,";
-		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge,";
+		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge, f.total_tva as ftotal_vat,";
 		$sql .= " 0 as payment_id, '' as payment_ref, 0 as payment_amount";
 		if ($direction == 'sell' && getDolGlobalInt('INVOICE_USE_SITUATION') == 1) {
 			$sql .= ", '' as datep";
@@ -1047,7 +1048,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " AND (d.product_type = 1"; // Limit to services
 		$sql .= " OR d.date_start is NOT null OR d.date_end IS NOT NULL)"; // enhance detection of service
 		if (getDolGlobalString('MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS')) {
-			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0)";
+			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0".$keepreversechargesql.")";
 		}
 		$sql .= " ORDER BY d.rowid, d.".$db->sanitize($fk_facture);
 	} else {
@@ -1060,7 +1061,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " s.code_client as company_customer_code, s.code_fournisseur as company_supplier_code,";
 		$sql .= " s.code_compta as company_customer_accounting_code, s.code_compta_fournisseur as company_supplier_accounting_code,";
 		$sql .= " s.status as company_status, s.tva_intra as company_tva_intra,";
-		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge,";
+		$sql .= " p.rowid as pid, p.ref as pref, p.fk_product_type as ptype, p.tva_tx as product_buy_vat, p.default_vat_code as product_buy_default_vat_code, ".$db->sanitize($vatreversechargefield)." as vat_reverse_charge, f.total_tva as ftotal_vat,";
 		$sql .= " pf.".$db->sanitize($fk_payment)." as payment_id, pf.amount as payment_amount,";
 		$sql .= " pa.datep as datep, pa.ref as payment_ref";
 		$sql .= " FROM ".MAIN_DB_PREFIX.$db->sanitize($invoicetable)." as f";
@@ -1089,7 +1090,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 		$sql .= " AND (d.product_type = 1"; // Limit to services
 		$sql .= " OR d.date_start is NOT null OR d.date_end IS NOT NULL)"; // enhance detection of service
 		if (getDolGlobalString('MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS')) {
-			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0)";
+			$sql .= " AND (d.".$db->sanitize($f_rate)." <> 0 OR d.".$db->sanitize($total_tva)." <> 0".$keepreversechargesql.")";
 		}
 		$sql .= " ORDER BY d.rowid, d.".$db->sanitize($fk_facture).", pf.rowid";
 	}
@@ -1116,7 +1117,7 @@ function tax_by_rate($type, $db, $y, $q, $date_start, $date_end, $modetax, $dire
 			if ($f_rate == 'tva_tx' && !empty($assoc['vat_src_code']) && !preg_match('/\(/', $rate_key)) {
 				$rate_key .= ' (' . $assoc['vat_src_code'] . ')';
 			}
-			if ($type == 'vat' && accountingVatReverseChargeIsBooked((int) $assoc['vat_reverse_charge'])) {
+			if ($type == 'vat' && accountingVatReverseChargeIsBooked((int) $assoc['vat_reverse_charge']) && (float) $assoc['ftotal_vat'] == 0) {
 				$reversechargevat = accountingReverseChargeVat($assoc['product_buy_vat'], $assoc['product_buy_default_vat_code']);
 				$reversechargerate = price2num($reversechargevat['rate']).($reversechargevat['code'] ? ' ('.$reversechargevat['code'].')' : '');
 				$rate_key = 'RC '.$reversechargerate;
