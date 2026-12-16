@@ -364,6 +364,7 @@ class doc_generic_user_odt extends ModelePDFUser
 
 				// Make substitutions into odt
 				$array_user = $this->get_substitutionarray_user($object, $outputlangs);
+				$array_employee = $this->getSubstitutionarrayEmployee($object, $outputlangs);
 				$array_soc = $this->get_substitutionarray_mysoc($mysoc, $outputlangs);
 				$array_thirdparty = $this->get_substitutionarray_thirdparty($socobject, $outputlangs);
 				$array_other = $this->get_substitutionarray_other($outputlangs);
@@ -373,7 +374,7 @@ class doc_generic_user_odt extends ModelePDFUser
 					$array_thirdparty_contact = $this->get_substitutionarray_contact($contactobject, $outputlangs, 'contact');
 				}
 
-				$tmparray = array_merge($array_user, $array_soc, $array_thirdparty, $array_other, $array_thirdparty_contact);
+				$tmparray = array_merge($array_user, $array_employee, $array_soc, $array_thirdparty, $array_other, $array_thirdparty_contact);
 				complete_substitutions_array($tmparray, $outputlangs, $object);
 				$object->fetch_optionals();
 				// Call the ODTSubstitution hook
@@ -452,6 +453,35 @@ class doc_generic_user_odt extends ModelePDFUser
 		}
 
 		return -1;
+	}
+
+	/**
+	 * Return the HR substitution keys of the employee, salary and personal ones only for a user allowed to see them.
+	 *
+	 * @param	User		$employee		Employee the document is built for
+	 * @param	Translate	$outputlangs	Language object for output
+	 * @return	array<string,string>		Array of substitution key => value
+	 */
+	public function getSubstitutionarrayEmployee(User $employee, Translate $outputlangs): array
+	{
+		global $conf, $user;
+
+		$canseesalary = empty($user->socid) && (
+			(isModEnabled('salaries') && ($user->hasRight('salaries', 'readall') || ($user->hasRight('salaries', 'read') && in_array($employee->id, $user->getAllChildIds(1)))))
+			|| (isModEnabled('hrm') && $user->hasRight('hrm', 'employee', 'read'))
+			|| (!isModEnabled('salaries') && !isModEnabled('hrm') && ($user->admin || in_array($employee->id, $user->getAllChildIds(1))))
+		);
+		$canseepersonalinformation = $user->hasRight('hrm', 'read_personal_information', 'read') || $user->hasRight('hrm', 'write_personal_information', 'write');
+
+		return array(
+			'myuser_civility' => $employee->getCivilityLabel(),
+			'myuser_ref_employee' => (string) $employee->ref_employee,
+			'myuser_national_registration_number' => $canseepersonalinformation ? (string) $employee->national_registration_number : '',
+			'myuser_establishment' => (string) $employee->label_establishment,
+			'myuser_weeklyhours' => (string) price2num($employee->weeklyhours),
+			'myuser_salary' => ($canseesalary && $employee->salary != '') ? price($employee->salary, 0, $outputlangs, 1, -1, -1, $conf->currency) : '',
+			'myuser_salaryextra' => ($canseesalary && $employee->salaryextra != '') ? price($employee->salaryextra, 0, $outputlangs, 1, -1, -1, $conf->currency) : '',
+		);
 	}
 
 	// phpcs:disable PEAR.NamingConventions.ValidFunctionName.ScopeNotCamelCaps
