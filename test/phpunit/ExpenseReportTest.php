@@ -275,11 +275,27 @@ class ExpenseReportTest extends CommonClassTest
 	}
 
 	/**
+	 * Entities a draft expense report of entity 2 is validated from
+	 *
+	 * @return	array<string,array{0:int}>
+	 */
+	public function validatingEntityProvider(): array
+	{
+		return array(
+			'same entity' => array(2),
+			'entity sharing the expense reports' => array(3),
+		);
+	}
+
+	/**
 	 * Validating a draft expense report outside the first entity moves the index of its files to the folder of the new ref.
 	 *
+	 * @param	int		$validatingentity	Entity the user validates from
 	 * @return	void
+	 *
+	 * @dataProvider validatingEntityProvider
 	 */
-	public function testExpenseReportValidRenamesEcmFilesIndexOutsideFirstEntity()
+	public function testExpenseReportValidRenamesEcmFilesIndexOutsideFirstEntity(int $validatingentity)
 	{
 		global $conf,$user,$langs,$db;
 		$conf = $this->savconf;
@@ -306,6 +322,7 @@ class ExpenseReportTest extends CommonClassTest
 			$receiptid = $this->createEcmFileIndex('2/expensereport/'.$provref, 'receipt.jpg', $expensereport);
 			$pdfid = $this->createEcmFileIndex('2/expensereport/'.$provref, $provref.'.pdf', $expensereport);
 
+			$conf->entity = $validatingentity;
 			$this->assertGreaterThan(0, $expensereport->setValidate($user), (string) $expensereport->error);
 			$newref = $expensereport->ref;
 			$this->assertNotEquals($provref, $newref);
