@@ -1332,6 +1332,49 @@ class BonVirementTest extends CommonClassTest
 	}
 
 	/**
+	 * testExpenseReportCreditWithExchangeDifference
+	 *
+	 * When the exchange difference is booked, crediting an order with an expense report in another currency than the
+	 * bank account needs the amount debited for it. The payment is in the expense report currency, the bank line gets
+	 * the amount debited and the exchange difference is booked.
+	 *
+	 * @return void
+	 */
+	public function testExpenseReportCreditWithExchangeDifference()
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		$this->savedConstants['ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE'] = $conf->global->ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE ?? null;
+		$conf->global->ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE = 1;
+		$this->setCompanyAddressForVersion9();
+
+		list($bon, $expensereport) = $this->createTransmittedOrderOfExpenseReportInForeignCurrency();
+		$foreigncurrency = $expensereport->multicurrency_code;
+		$this->assertEquals(array($foreigncurrency => 660.0), $bon->getAmountsPerCurrency('expensereport'));
+		$this->assertGreaterThanOrEqual(0, $bon->set_infocredit($user, dol_now(), 'expensereport', array($foreigncurrency => 620)), (string) $bon->error);
+
+		$expensereport->fetch($expensereport->id);
+		$this->assertEquals(1, $expensereport->paid);
+		$resql = $db->query("SELECT pe.amount, pe.multicurrency_amount, pe.multicurrency_code, b.rowid as bankid, b.amount as bankamount FROM ".MAIN_DB_PREFIX."payment_expensereport as pe, ".MAIN_DB_PREFIX."bank as b WHERE b.rowid = pe.fk_bank AND pe.fk_expensereport = ".((int) $expensereport->id));
+		$payment = $db->fetch_object($resql);
+		$this->assertEquals(600.0, (float) $payment->amount);
+		$this->assertEquals(660.0, (float) $payment->multicurrency_amount);
+		$this->assertSame($foreigncurrency, $payment->multicurrency_code);
+		$this->assertEquals(-620.0, (float) $payment->bankamount);
+		$bankline = new AccountLine($db);
+		$bankline->id = (int) $payment->bankid;
+		$this->assertEquals(-20.0, $bankline->getExchangeDifference());
+
+		list($bon2) = $this->createTransmittedOrderOfExpenseReportInForeignCurrency();
+		$this->assertLessThan(0, $bon2->set_infocredit($user, dol_now(), 'expensereport'), 'The amount debited for the transfer in '.$foreigncurrency.' is required');
+		$this->assertStringContainsString($foreigncurrency, $bon2->error);
+	}
+
+	/**
 	 * testExpenseReportCreditTransferToDefaultAccount
 	 *
 	 * An employee with several bank accounts is paid once, on its default bank account in the company currency.
@@ -1452,6 +1495,33 @@ class BonVirementTest extends CommonClassTest
 		$expensereport->fetch($expensereport->id);
 
 		return $expensereport;
+	}
+
+	/**
+	 * Creates a credit transfer order, set to transmitted, of an expense report in a foreign currency.
+	 *
+	 * @return array{0:BonPrelevement,1:ExpenseReport} The order and its expense report
+	 */
+	private function createTransmittedOrderOfExpenseReportInForeignCurrency(): array
+	{
+		global $user, $db;
+
+		$employeeid = $this->createEmployeeWithBankAccount();
+		$this->assertTrue((bool) $db->query("UPDATE ".MAIN_DB_PREFIX."user SET town = 'Lausanne', fk_country = 6 WHERE rowid = ".((int) $employeeid)));
+		$expensereport = $this->createExpenseReportInForeignCurrency($employeeid);
+		$this->addBankAccountToEmployee($employeeid, self::IBAN_CH, $expensereport->multicurrency_code);
+		$this->assertSame(1, $expensereport->demande_prelevement($user, 660.0), (string) $expensereport->error);
+		$resql = $db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."prelevement_demande WHERE fk_expensereport = ".((int) $expensereport->id));
+		$requestid = (int) $db->fetch_object($resql)->rowid;
+
+		$bon = new BonPrelevement($db);
+		$result = $bon->create('', '', 'real', 'ALL', 0, 0, 'bank-transfer', array($requestid), self::$fkBankAccount, 'expensereport');
+		$this->assertEquals(1, $result, 'BonPrelevement::create() failed: '.$bon->error.' '.implode(', ', $bon->invoice_in_error));
+		$this->assertGreaterThan(0, $bon->fetch($bon->id));
+		$this->assertGreaterThanOrEqual(0, $bon->set_infotrans($user, dol_now(), 2), (string) $bon->error);
+		$this->assertGreaterThan(0, $bon->fetch($bon->id));
+
+		return array($bon, $expensereport);
 	}
 
 	/**
