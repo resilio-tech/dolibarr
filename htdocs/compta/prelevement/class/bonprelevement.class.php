@@ -1281,14 +1281,15 @@ class BonPrelevement extends CommonObject
 	 * 										- If $dids is an array, the created BonsPrelevement will include these payment requests.
 	 *  @param	int		$fk_bank_account	Bank account ID the receipt is generated for. Will use the ID into the setup of module Direct Debit or Credit Transfer if 0.
 	 *  @param	string	$sourcetype			Source is 'invoice' or 'supplier_invoice' or 'salary' or 'expensereport'
+	 *  @param	string	$currency			Only the requests in this currency, all currencies if empty
 	 *	@return	int							Return integer <0 if KO, No of invoice included into file if OK
 	 */
-	public function create($banque = '', $agence = '', $mode = 'real', $format = 'FRST', $executiondate = 0, $notrigger = 0, $type = 'direct-debit', $dids = 0, $fk_bank_account = 0, $sourcetype = 'invoice')
+	public function create($banque = '', $agence = '', $mode = 'real', $format = 'FRST', $executiondate = 0, $notrigger = 0, $type = 'direct-debit', $dids = 0, $fk_bank_account = 0, $sourcetype = 'invoice', string $currency = '')
 	{
 		// phpcs:enable
 		global $conf, $langs, $user;
 
-		dol_syslog(__METHOD__ . " mode=".$mode." format=".$format." type=".$type." dids=".(is_array($dids) ? implode(',', $dids) : $dids)." fk_bank_account=".$fk_bank_account." sourcetype=".$sourcetype, LOG_DEBUG);
+		dol_syslog(__METHOD__ . " mode=".$mode." format=".$format." type=".$type." dids=".(is_array($dids) ? implode(',', $dids) : $dids)." fk_bank_account=".$fk_bank_account." sourcetype=".$sourcetype." currency=".$currency, LOG_DEBUG);
 
 		require_once DOL_DOCUMENT_ROOT . "/compta/facture/class/facture.class.php";
 		require_once DOL_DOCUMENT_ROOT . "/societe/class/societe.class.php";
@@ -1433,6 +1434,9 @@ class BonPrelevement extends CommonObject
 		$sql .= " AND pd.ext_payment_id IS NULL";
 		if ($dids !== [0] && !empty($dids)) {
 			$sql .= " AND pd.rowid IN (".$this->db->sanitize(implode(',', $dids)).")";
+		}
+		if ($currency !== '') {
+			$sql .= " AND COALESCE(NULLIF(pd.multicurrency_code, ''), '".$this->db->escape(getDolCurrency())."') = '".$this->db->escape($currency)."'";
 		}
 
 		$resql = $this->db->query($sql);

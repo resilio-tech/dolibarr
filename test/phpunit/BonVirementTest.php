@@ -915,6 +915,75 @@ class BonVirementTest extends CommonClassTest
 	}
 
 	/**
+	 * testCreateForOneCurrency
+	 *
+	 * An order created for one currency takes only the selected requests in that currency, the others stay waiting.
+	 * The order of a currency can be paid from a bank account in another currency.
+	 * A request without currency is in the company currency.
+	 *
+	 * @return void
+	 */
+	public function testCreateForOneCurrency()
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		require_once DOL_DOCUMENT_ROOT.'/multicurrency/class/multicurrency.class.php';
+		$savmodmulticurrency = $conf->modules['multicurrency'] ?? null;
+		$conf->modules['multicurrency'] = 'multicurrency';
+		if (!MultiCurrency::getIdFromCode($db, 'USD')) {
+			$currency = new MultiCurrency($db);
+			$currency->code = 'USD';
+			$currency->name = 'US Dollar';
+			$this->assertGreaterThan(0, $currency->create($user), 'MultiCurrency::create failed: '.implode(',', $currency->errors));
+		}
+
+		try {
+			$this->setCompanyAddressForVersion9();
+			$socid = $this->createSwissSupplier('BonVirementTest CompanyH', 'Rue du Lac 5', self::IBAN_CH);
+
+			$facCompanyCurrency = $this->createValidatedSupplierInvoice($socid, 100.0);
+			$facUSD = $this->createValidatedSupplierInvoice($socid, 100.0, 'USD', 1.1);
+			$demCompanyCurrencyId = $this->createPaymentRequest($facCompanyCurrency, 100.0);
+			$demUSDId = $this->createPaymentRequest($facUSD, 100.0);
+			$db->query("UPDATE ".MAIN_DB_PREFIX."prelevement_demande SET multicurrency_code = NULL WHERE rowid = ".((int) $demCompanyCurrencyId));
+
+			$bon = new BonPrelevement($db);
+			$result = $bon->create('', '', 'real', 'ALL', 0, 0, 'bank-transfer', array($demCompanyCurrencyId, $demUSDId), self::$fkBankAccount, 'supplier_invoice', 'USD');
+			$this->assertSame(1, $result, 'BonPrelevement::create() failed: '.$bon->error.' '.implode(', ', $bon->invoice_in_error));
+			$account = new Account($db);
+			$account->fetch(self::$fkBankAccount);
+			$this->assertSame('EUR', $account->currency_code);
+			$resql = $db->query("SELECT fk_bank_account FROM ".MAIN_DB_PREFIX."prelevement_bons WHERE rowid = ".((int) $bon->id));
+			$this->assertEquals(self::$fkBankAccount, $db->fetch_object($resql)->fk_bank_account);
+			$this->assertSame(array('110'), array_map('strval', simplexml_load_file($bon->filename)->xpath('//*[local-name()="InstdAmt"][@Ccy="USD"]')));
+			$this->assertSame(array(), simplexml_load_file($bon->filename)->xpath('//*[local-name()="InstdAmt"][@Ccy!="USD"]'));
+
+			$resql = $db->query("SELECT rowid, traite, fk_prelevement_bons FROM ".MAIN_DB_PREFIX."prelevement_demande WHERE rowid IN (".((int) $demCompanyCurrencyId).", ".((int) $demUSDId).")");
+			$requests = array();
+			while ($obj = $db->fetch_object($resql)) {
+				$requests[(int) $obj->rowid] = $obj;
+			}
+			$this->assertEquals(1, $requests[$demUSDId]->traite);
+			$this->assertEquals($bon->id, $requests[$demUSDId]->fk_prelevement_bons);
+			$this->assertEquals(0, $requests[$demCompanyCurrencyId]->traite, 'The request in another currency must stay waiting');
+
+			$bonCompanyCurrency = new BonPrelevement($db);
+			$result = $bonCompanyCurrency->create('', '', 'real', 'ALL', 0, 0, 'bank-transfer', array($demCompanyCurrencyId), self::$fkBankAccount, 'supplier_invoice', getDolCurrency());
+			$this->assertSame(1, $result, 'BonPrelevement::create() failed: '.$bonCompanyCurrency->error.' '.implode(', ', $bonCompanyCurrency->invoice_in_error));
+		} finally {
+			if ($savmodmulticurrency === null) {
+				unset($conf->modules['multicurrency']);
+			} else {
+				$conf->modules['multicurrency'] = $savmodmulticurrency;
+			}
+		}
+	}
+
+	/**
 	 * testSwissEURAccount
 	 *
 	 * A EUR account at PostFinance gets a pain.001.001.09 file whatever format it is set to. The EUR payment to a
