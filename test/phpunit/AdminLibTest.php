@@ -51,6 +51,44 @@ $conf->global->MAIN_DISABLE_ALL_MAILS = 1;
 class AdminLibTest extends CommonClassTest
 {
 	/**
+	 * @var stdClass Version constant as stored in database before the test
+	 */
+	private $savedversionlastupgrade;
+
+	/**
+	 * @var string[] Temporary migration files written by the test
+	 */
+	private $migrationfiles = array();
+
+	/**
+	 * Save the version constant before each test
+	 *
+	 * @return	void
+	 */
+	protected function setUp(): void
+	{
+		parent::setUp();
+		$this->savedversionlastupgrade = $this->fetchVersionLastUpgrade();
+	}
+
+	/**
+	 * Restore the version constant and remove the temporary migration files after each test
+	 *
+	 * @return	void
+	 */
+	protected function tearDown(): void
+	{
+		global $db;
+
+		dolibarr_set_const($db, 'MAIN_VERSION_LAST_UPGRADE', $this->savedversionlastupgrade->value, 'chaine', 0, $this->savedversionlastupgrade->note, 0);
+		foreach ($this->migrationfiles as $file) {
+			unlink($file);
+		}
+		$this->migrationfiles = array();
+		parent::tearDown();
+	}
+
+	/**
 	 * testVersionCompare
 	 *
 	 * @return	void
@@ -137,6 +175,7 @@ class AdminLibTest extends CommonClassTest
 	{
 		$file = tempnam(sys_get_temp_dir(), 'migration');
 		file_put_contents($file, $sql."UPDATE llx_const SET note = 'replayed' WHERE name = 'MAIN_VERSION_LAST_UPGRADE' AND entity = 0;\n");
+		$this->migrationfiles[] = $file;
 		return $file;
 	}
 
@@ -169,7 +208,6 @@ class AdminLibTest extends CommonClassTest
 		$this->assertEquals(DOL_VERSION, $this->fetchVersionLastUpgrade()->value);
 		$this->assertEquals('replayed', $this->fetchVersionLastUpgrade()->note);
 		$this->assertEquals(DOL_VERSION, $conf->global->MAIN_VERSION_LAST_UPGRADE);
-		unlink($file);
 	}
 
 	/**
@@ -187,7 +225,6 @@ class AdminLibTest extends CommonClassTest
 		$this->assertFalse(upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, '24.0.1', $file));
 		$this->assertEquals(DOL_VERSION, $this->fetchVersionLastUpgrade()->value);
 		$this->assertEquals('', $this->fetchVersionLastUpgrade()->note);
-		unlink($file);
 	}
 
 	/**
@@ -205,7 +242,6 @@ class AdminLibTest extends CommonClassTest
 		$this->assertTrue(upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, '24.0.1', $file));
 		$this->assertEquals(DOL_VERSION, $this->fetchVersionLastUpgrade()->value);
 		$this->assertEquals('replayed', $this->fetchVersionLastUpgrade()->note);
-		unlink($file);
 	}
 
 	/**
@@ -221,7 +257,6 @@ class AdminLibTest extends CommonClassTest
 
 		$this->assertFalse(upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, '24.0.1', sys_get_temp_dir().'/nosuchmigrationfile.sql'));
 		$this->assertEquals('24.0.1', $this->fetchVersionLastUpgrade()->value);
-		dolibarr_set_const($db, 'MAIN_VERSION_LAST_UPGRADE', DOL_VERSION, 'chaine', 0, '', 0);
 	}
 
 	/**
