@@ -183,6 +183,8 @@ class AllTests
 		$suite->addTestSuite('UserTest');
 		require_once dirname(__FILE__).'/UserGroupTest.php';
 		$suite->addTestSuite('UserGroupTest');
+		require_once dirname(__FILE__).'/DocGenericUserOdtTest.php';
+		$suite->addTestSuite('DocGenericUserOdtTest');
 
 		require_once dirname(__FILE__).'/NumberingModulesTest.php';
 		$suite->addTestSuite('NumberingModulesTest');
