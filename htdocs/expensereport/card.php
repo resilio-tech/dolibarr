@@ -1504,7 +1504,8 @@ if (empty($reshook)) {
 					unset($date);
 				}
 
-				$action = '';
+				header("Location: ".$_SERVER["PHP_SELF"]."?id=".$object->id);
+				exit;
 			} else {
 				setEventMessages($object->error, $object->errors, 'errors');
 			}
