@@ -124,6 +124,51 @@ function versioncompare($versionarray1, $versionarray2)
 	return $ret;	// return level=1 if difference is on the main version, level=2 on minor version, level=3 on maintenance version, level=4 on development phase version
 }
 
+/**
+ *	Return if the program version is a newer release of the same major version as the database version.
+ *
+ *	@param	string	$versiondb			Version of the database
+ *	@param	string	$versionprogram		Version of the program
+ *	@return	bool
+ */
+function isNewerReleaseOfSameMajorVersion(string $versiondb, string $versionprogram): bool
+{
+	return versioncompare(preg_split('/[.-]/', $versionprogram), preg_split('/[.-]/', $versiondb)) >= 2;
+}
+
+/**
+ *	Replay the migration file of the current major version and tag the database with the program version.
+ *
+ *	@param	DoliDB	$db			Database handler
+ *	@param	string	$versiondb	Version of the database
+ *	@return	bool				True if the database is now tagged with the program version
+ */
+function upgradeDatabaseToNewerReleaseOfSameMajorVersion(DoliDB $db, string $versiondb): bool
+{
+	global $conf;
+
+	$sqlsetversion = "UPDATE ".MAIN_DB_PREFIX."const SET value = ";
+	$sqlwhereversion = " WHERE ".$db->decrypt('name')." = 'MAIN_VERSION_LAST_UPGRADE' AND entity = 0 AND ".$db->decrypt('value')." = ";
+	$resql = $db->query($sqlsetversion.$db->encrypt(DOL_VERSION).$sqlwhereversion."'".$db->escape($versiondb)."'");
+	if (!$resql || $db->affected_rows($resql) != 1) {
+		return false;
+	}
+
+	$majorversion = (int) DOL_MAJOR_VERSION;
+	$migrationfile = DOL_DOCUMENT_ROOT.'/install/mysql/migration/'.($majorversion - 1).'.0.0-'.$majorversion.'.0.0.sql';
+	@set_time_limit(300);
+	if (!is_readable($migrationfile) || run_sql($migrationfile, 1, 0, 1, '', 'default', 32768, 0, 0, 0, 0, $db->database_name) <= 0) {
+		$db->query($sqlsetversion.$db->encrypt($versiondb).$sqlwhereversion."'".$db->escape(DOL_VERSION)."'");
+		dol_syslog("admin.lib::upgradeDatabaseToNewerReleaseOfSameMajorVersion failed to replay ".$migrationfile." from version ".$versiondb, LOG_ERR);
+		return false;
+	}
+
+	$conf->global->MAIN_VERSION_LAST_UPGRADE = DOL_VERSION;
+	dol_syslog("admin.lib::upgradeDatabaseToNewerReleaseOfSameMajorVersion database upgraded from version ".$versiondb." to ".DOL_VERSION." by replaying ".$migrationfile, LOG_NOTICE);
+
+	return true;
+}
+
 
 /**
  *	Return version PHP
