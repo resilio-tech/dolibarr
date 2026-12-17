@@ -312,6 +312,14 @@ if (!is_numeric($conf->entity)) {
 //print "We work with data into entity instance number '".$conf->entity."'";
 if ($db !== null) {
 	$conf->setValues($db);
+
+	$versiondb = getDolGlobalString('MAIN_VERSION_LAST_UPGRADE', getDolGlobalString('MAIN_VERSION_LAST_INSTALL'));
+	if ($versiondb && $versiondb != DOL_VERSION && !defined('MAIN_VERSION_DISABLE_DB_CHECK')) {
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/admin.lib.php';
+		if (isNewerReleaseOfSameMajorVersion($versiondb, DOL_VERSION)) {
+			upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, $versiondb);
+		}
+	}
 }
 
 

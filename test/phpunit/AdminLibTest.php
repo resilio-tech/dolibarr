@@ -112,6 +112,22 @@ class AdminLibTest extends CommonClassTest
 	}
 
 	/**
+	 * testIsNewerReleaseOfSameMajorVersion
+	 *
+	 * @return	void
+	 */
+	public function testIsNewerReleaseOfSameMajorVersion()
+	{
+		$this->assertTrue(isNewerReleaseOfSameMajorVersion('24.3.2', '24.4.4'));
+		$this->assertTrue(isNewerReleaseOfSameMajorVersion('24.0.4', '24.0.5'));
+		$this->assertTrue(isNewerReleaseOfSameMajorVersion('24.0.0-rc', '24.0.0'));
+		$this->assertFalse(isNewerReleaseOfSameMajorVersion('24.4.4', '24.4.4'));
+		$this->assertFalse(isNewerReleaseOfSameMajorVersion('24.4.4', '24.3.2'));
+		$this->assertFalse(isNewerReleaseOfSameMajorVersion('23.0.4', '24.4.4'));
+		$this->assertFalse(isNewerReleaseOfSameMajorVersion('24.4.4', '25.0.0'));
+	}
+
+	/**
 	 * testEnableModule
 	 *
 	 * @return  void
