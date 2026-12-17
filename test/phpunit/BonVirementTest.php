@@ -69,6 +69,8 @@ class BonVirementTest extends CommonClassTest
 	const XSD_PAIN_001_V9 = __DIR__.'/../assets/xsd/pain.001.001.09.xsd';
 	const XSD_PAIN_001_V9_CH = __DIR__.'/../assets/xsd/pain.001.001.09.ch.03.xsd';
 	const IBAN_CH         = 'CH9300762011623852957';
+	const IBAN_DE         = 'DE89370400440532013000';
+	const IBAN_POSTFINANCE = 'CH0309000000250090342';
 	const QRIBAN_CH       = 'CH4431999123000889012';
 	const QRREFERENCE     = '210000000003139471430009017';
 	const BIC_CH          = 'UBSWCHZH80A';
@@ -646,6 +648,7 @@ class BonVirementTest extends CommonClassTest
 		$this->assertCount(2, $adrlines, 'A street longer than 70 chars must continue on a second AdrLine');
 		$this->assertSame('Avenue de la Gare 12 Batiment B troisieme etage porte de gauche apres', (string) $adrlines[0]);
 		$this->assertSame('l ascenseur', (string) $adrlines[1]);
+		$this->assertCount(0, $xml->xpath('//ns:StrtNm'));
 
 		$qrr = $xml->xpath('//ns:CdtTrfTxInf[ns:CdtrAcct/ns:Id/ns:IBAN="'.self::QRIBAN_CH.'"]/ns:RmtInf/ns:Strd/ns:CdtrRefInf');
 		$this->assertCount(1, $qrr, 'The invoice paid to a QR-IBAN must carry its QR reference');
@@ -742,6 +745,7 @@ class BonVirementTest extends CommonClassTest
 			$xml = simplexml_load_file($bon->filename);
 			$xml->registerXPathNamespace('ns', 'urn:iso:std:iso:20022:tech:xsd:pain.001.001.09');
 			$this->assertSame('SLEV', (string) $xml->xpath('//ns:PmtInf[ns:CdtTrfTxInf/ns:Amt/ns:InstdAmt/@Ccy="EUR"]/ns:ChrgBr')[0]);
+			$this->assertSame('SEPA', (string) $xml->xpath('//ns:PmtInf[ns:CdtTrfTxInf/ns:Amt/ns:InstdAmt/@Ccy="EUR"]/ns:PmtTpInf/ns:SvcLvl/ns:Cd')[0], 'EUR to a Swiss IBAN from a French account stays a SEPA payment');
 			$this->assertSame('DEBT', (string) $xml->xpath('//ns:PmtInf[ns:CdtTrfTxInf/ns:Amt/ns:InstdAmt/@Ccy="USD"]/ns:ChrgBr')[0]);
 		} finally {
 			$account->sepa_charge_bearer = 'SHAR';
@@ -977,6 +981,89 @@ class BonVirementTest extends CommonClassTest
 				$conf->modules['multicurrency'] = $savmodmulticurrency;
 			}
 		}
+	}
+
+	/**
+	 * testSwissEURAccount
+	 *
+	 * A EUR account at PostFinance gets a pain.001.001.09 file whatever format it is set to. The EUR payment to a
+	 * German IBAN is a SEPA payment with its service level, the one to a Swiss IBAN is a domestic payment without it,
+	 * the service level is never on both levels, the category purpose of the setup stays at transaction level with the
+	 * "SEPA file variant" option and the creditor address is structured.
+	 *
+	 * @return void
+	 */
+	public function testSwissEURAccount()
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		$this->setCompanyAddressForVersion9();
+		$conf->global->PAYMENTBYBANKTRANSFER_SEPA_SCHEMA_VERSION = '3';
+		$this->savedConstants['PAYMENTBYBANKTRANSFER_CUSTOM_CATEGORY_PURPOSE'] = $conf->global->PAYMENTBYBANKTRANSFER_CUSTOM_CATEGORY_PURPOSE ?? null;
+		$conf->global->PAYMENTBYBANKTRANSFER_CUSTOM_CATEGORY_PURPOSE = 'SUPP';
+
+		$account = new Account($db);
+		$account->ref = 'BONVIR-PFEUR';
+		$account->label = 'BonVirementTest PostFinance EUR';
+		$account->country_id = 6;
+		$account->date_solde = dol_now();
+		$account->iban = self::IBAN_POSTFINANCE;
+		$account->bic = 'POFICHBEXXX';
+		$account->owner_name = 'TestCorp';
+		$account->currency_code = 'EUR';
+		$account->sepa_transfer_schema_version = '3';
+		$this->assertGreaterThan(0, $account->create($user), $account->errorsToString());
+		$this->assertSame('9', $account->getSepaTransferSchemaVersion());
+
+		$socidDE = $this->createSwissSupplier('BonVirementTest CompanyDE', 'Hauptstrasse 5', self::IBAN_DE);
+		$socidCH = $this->createSwissSupplier('BonVirementTest CompanyCH', 'Rue du Lac 5', self::IBAN_CH);
+
+		foreach (array(0, 1) as $ptiinctti) {
+			$account->pti_in_ctti = $ptiinctti;
+			$this->assertGreaterThan(0, $account->update($user), $account->errorsToString());
+
+			$demDEId = $this->createPaymentRequest($this->createValidatedSupplierInvoice($socidDE, 100.0), 100.0);
+			$demCHId = $this->createPaymentRequest($this->createValidatedSupplierInvoice($socidCH, 200.0), 200.0);
+
+			$bon = new BonPrelevement($db);
+			$result = $bon->create('', '', 'real', 'ALL', 0, 0, 'bank-transfer', array($demDEId, $demCHId), $account->id);
+			$this->assertGreaterThanOrEqual(0, $result, 'BonPrelevement::create() failed: '.$bon->error.' '.implode(', ', $bon->invoice_in_error));
+
+			$this->assertXmlValidAgainst($bon->filename, self::XSD_PAIN_001_V9);
+			$this->assertXmlValidAgainst($bon->filename, self::XSD_PAIN_001_V9_CH);
+
+			$xml = simplexml_load_file($bon->filename);
+			$xml->registerXPathNamespace('ns', 'urn:iso:std:iso:20022:tech:xsd:pain.001.001.09');
+			$pmtinfDE = '//ns:PmtInf[ns:CdtTrfTxInf/ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_DE.'"]';
+			$pmtinfCH = '//ns:PmtInf[ns:CdtTrfTxInf/ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_CH.'"]';
+
+			$this->assertCount(1, $xml->xpath($pmtinfDE.'//ns:SvcLvl[ns:Cd="SEPA"]'), 'pti_in_ctti='.$ptiinctti);
+			$this->assertCount($ptiinctti ? 0 : 1, $xml->xpath($pmtinfDE.'/ns:PmtTpInf'), 'pti_in_ctti='.$ptiinctti);
+			$this->assertSame('SLEV', (string) $xml->xpath($pmtinfDE.'/ns:ChrgBr')[0]);
+			$this->assertCount(0, $xml->xpath($pmtinfCH.'//ns:SvcLvl'), 'pti_in_ctti='.$ptiinctti);
+			$this->assertSame('SHAR', (string) $xml->xpath($pmtinfCH.'/ns:ChrgBr')[0]);
+			$this->assertCount(0, $xml->xpath('//ns:InstrPrty'));
+			$this->assertCount($ptiinctti ? 2 : 0, $xml->xpath('//ns:CdtTrfTxInf/ns:PmtTpInf/ns:CtgyPurp[ns:Cd="SUPP"]'), 'pti_in_ctti='.$ptiinctti);
+			$this->assertCount(0, $xml->xpath('//ns:AdrLine'));
+			$this->assertSame('Hauptstrasse 5', (string) $xml->xpath($pmtinfDE.'//ns:Cdtr/ns:PstlAdr/ns:StrtNm')[0]);
+		}
+
+		$fetched = new BonPrelevement($db);
+		$this->assertGreaterThan(0, $fetched->fetch($bon->id));
+		$fetched->filename = $bon->filename;
+		$this->assertGreaterThanOrEqual(0, $fetched->generate('ALL', 0, 'bank-transfer', $account->id), (string) $fetched->error);
+
+		$this->assertXmlValidAgainst($fetched->filename, self::XSD_PAIN_001_V9_CH);
+		$xml = simplexml_load_file($fetched->filename);
+		$xml->registerXPathNamespace('ns', 'urn:iso:std:iso:20022:tech:xsd:pain.001.001.09');
+		$pmtinfCH = '//ns:PmtInf[ns:CdtTrfTxInf/ns:CdtrAcct/ns:Id/ns:IBAN="'.self::IBAN_CH.'"]';
+		$this->assertCount(0, $xml->xpath($pmtinfCH.'//ns:SvcLvl'), 'A file generated again from a fetched order keeps the CH payment domestic');
+		$this->assertSame('SHAR', (string) $xml->xpath($pmtinfCH.'/ns:ChrgBr')[0]);
+		$this->assertCount(0, $xml->xpath('//ns:AdrLine'));
 	}
 
 	/**
@@ -1401,6 +1488,49 @@ class BonVirementTest extends CommonClassTest
 	}
 
 	/**
+	 * testExpenseReportCreditWithExchangeDifference
+	 *
+	 * When the exchange difference is booked, crediting an order with an expense report in another currency than the
+	 * bank account needs the amount debited for it. The payment is in the expense report currency, the bank line gets
+	 * the amount debited and the exchange difference is booked.
+	 *
+	 * @return void
+	 */
+	public function testExpenseReportCreditWithExchangeDifference()
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		$this->savedConstants['ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE'] = $conf->global->ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE ?? null;
+		$conf->global->ACCOUNTING_BOOK_EXCHANGE_DIFFERENCE = 1;
+		$this->setCompanyAddressForVersion9();
+
+		list($bon, $expensereport) = $this->createTransmittedOrderOfExpenseReportInForeignCurrency();
+		$foreigncurrency = $expensereport->multicurrency_code;
+		$this->assertEquals(array($foreigncurrency => 660.0), $bon->getAmountsPerCurrency('expensereport'));
+		$this->assertGreaterThanOrEqual(0, $bon->set_infocredit($user, dol_now(), 'expensereport', array($foreigncurrency => 620)), (string) $bon->error);
+
+		$expensereport->fetch($expensereport->id);
+		$this->assertEquals(1, $expensereport->paid);
+		$resql = $db->query("SELECT pe.amount, pe.multicurrency_amount, pe.multicurrency_code, b.rowid as bankid, b.amount as bankamount FROM ".MAIN_DB_PREFIX."payment_expensereport as pe, ".MAIN_DB_PREFIX."bank as b WHERE b.rowid = pe.fk_bank AND pe.fk_expensereport = ".((int) $expensereport->id));
+		$payment = $db->fetch_object($resql);
+		$this->assertEquals(600.0, (float) $payment->amount);
+		$this->assertEquals(660.0, (float) $payment->multicurrency_amount);
+		$this->assertSame($foreigncurrency, $payment->multicurrency_code);
+		$this->assertEquals(-620.0, (float) $payment->bankamount);
+		$bankline = new AccountLine($db);
+		$bankline->id = (int) $payment->bankid;
+		$this->assertEquals(-20.0, $bankline->getExchangeDifference());
+
+		list($bon2) = $this->createTransmittedOrderOfExpenseReportInForeignCurrency();
+		$this->assertLessThan(0, $bon2->set_infocredit($user, dol_now(), 'expensereport'), 'The amount debited for the transfer in '.$foreigncurrency.' is required');
+		$this->assertStringContainsString($foreigncurrency, $bon2->error);
+	}
+
+	/**
 	 * testExpenseReportCreditTransferToDefaultAccount
 	 *
 	 * An employee with several bank accounts is paid once, on its default bank account in the company currency.
@@ -1521,6 +1651,33 @@ class BonVirementTest extends CommonClassTest
 		$expensereport->fetch($expensereport->id);
 
 		return $expensereport;
+	}
+
+	/**
+	 * Creates a credit transfer order, set to transmitted, of an expense report in a foreign currency.
+	 *
+	 * @return array{0:BonPrelevement,1:ExpenseReport} The order and its expense report
+	 */
+	private function createTransmittedOrderOfExpenseReportInForeignCurrency(): array
+	{
+		global $user, $db;
+
+		$employeeid = $this->createEmployeeWithBankAccount();
+		$this->assertTrue((bool) $db->query("UPDATE ".MAIN_DB_PREFIX."user SET town = 'Lausanne', fk_country = 6 WHERE rowid = ".((int) $employeeid)));
+		$expensereport = $this->createExpenseReportInForeignCurrency($employeeid);
+		$this->addBankAccountToEmployee($employeeid, self::IBAN_CH, $expensereport->multicurrency_code);
+		$this->assertSame(1, $expensereport->demande_prelevement($user, 660.0), (string) $expensereport->error);
+		$resql = $db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."prelevement_demande WHERE fk_expensereport = ".((int) $expensereport->id));
+		$requestid = (int) $db->fetch_object($resql)->rowid;
+
+		$bon = new BonPrelevement($db);
+		$result = $bon->create('', '', 'real', 'ALL', 0, 0, 'bank-transfer', array($requestid), self::$fkBankAccount, 'expensereport');
+		$this->assertEquals(1, $result, 'BonPrelevement::create() failed: '.$bon->error.' '.implode(', ', $bon->invoice_in_error));
+		$this->assertGreaterThan(0, $bon->fetch($bon->id));
+		$this->assertGreaterThanOrEqual(0, $bon->set_infotrans($user, dol_now(), 2), (string) $bon->error);
+		$this->assertGreaterThan(0, $bon->fetch($bon->id));
+
+		return array($bon, $expensereport);
 	}
 
 	/**

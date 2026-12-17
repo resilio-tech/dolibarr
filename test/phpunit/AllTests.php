@@ -183,6 +183,8 @@ class AllTests
 		$suite->addTestSuite('UserTest');
 		require_once dirname(__FILE__).'/UserGroupTest.php';
 		$suite->addTestSuite('UserGroupTest');
+		require_once dirname(__FILE__).'/DocGenericUserOdtTest.php';
+		$suite->addTestSuite('DocGenericUserOdtTest');
 
 		require_once dirname(__FILE__).'/NumberingModulesTest.php';
 		$suite->addTestSuite('NumberingModulesTest');
@@ -268,9 +270,15 @@ class AllTests
 		$suite->addTestSuite('CompanyBankAccountTest');
 		require_once dirname(__FILE__).'/BonPrelevementTest.php';
 		$suite->addTestSuite('BonPrelevementTest');
+		require_once dirname(__FILE__).'/BonVirementTest.php';
+		$suite->addTestSuite('BonVirementTest');
 
+		require_once dirname(__FILE__).'/PaymentSocialContributionTest.php';
+		$suite->addTestSuite('PaymentSocialContributionTest');
 		require_once dirname(__FILE__).'/ChargeSocialesTest.php';
 		$suite->addTestSuite('ChargeSocialesTest');
+		require_once dirname(__FILE__).'/PaymentVATTest.php';
+		$suite->addTestSuite('PaymentVATTest');
 		require_once dirname(__FILE__).'/HolidayTest.php';
 		$suite->addTestSuite('HolidayTest');
 		require_once dirname(__FILE__).'/ExpenseReportTest.php';
@@ -312,6 +320,8 @@ class AllTests
 		// Rest
 		require_once dirname(__FILE__).'/RestAPIUserTest.php';
 		$suite->addTestSuite('RestAPIUserTest');
+		require_once dirname(__FILE__).'/RestAPIAgendaEventsPutTest.php';
+		$suite->addTestSuite('RestAPIAgendaEventsPutTest');
 		require_once dirname(__FILE__).'/RestAPIContactTest.php';
 		$suite->addTestSuite('RestAPIContactTest');
 		require_once dirname(__FILE__).'/RestAPIDocumentTest.php';

@@ -421,6 +421,16 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 			}
 		}
 	}
+	$hasreversecharge = false;
+	foreach ($x_paye as $my_paye_rate => $paye) {
+		if (!empty($paye['reverse_charge_rate'])) {
+			$hasreversecharge = true;
+			$x_coll[$my_paye_rate] = $paye;
+			$x_both[$my_paye_rate]['coll'] = $x_both[$my_paye_rate]['paye'];
+			unset($x_paye[$my_paye_rate]);
+			$x_paye[$my_paye_rate] = $paye;
+		}
+	}
 	//now we have an array (x_both) indexed by rates for coll and paye
 
 
@@ -437,7 +447,8 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 	print '<tr class="liste_titre">';
 	print '<td class="left">' . $elementcust . '</td>';
 	print '<td class="left">' . $langs->trans("DateInvoice") . '</td>';
-	if (getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'payment') {
+	if (getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'payment'
+		|| ($hasreversecharge && (getDolGlobalString('TAX_MODE_BUY_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_BUY_SERVICE') == 'payment'))) {
 		print '<td class="left">' . $langs->trans("DatePayment") . '</td>';
 	} else {
 		print '<td></td>';
@@ -467,12 +478,15 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 	foreach (array_keys($x_coll) as $rate) {
 		$subtot_coll_total_ht = 0;
 		$subtot_coll_vat = 0;
+		$isreversecharge = !empty($x_coll[$rate]['reverse_charge_rate']);
+		$taxmodedirection = $isreversecharge ? 'BUY' : 'SELL';
+		$collpayment_static = $isreversecharge ? $paymentfourn_static : $payment_static;
 
 		if (is_array($x_both[$rate]['coll']['detail'])) {
 			// VAT Rate
 			print "<tr>";
 			print '<td class="tax_rate" colspan="' . ($span + 1) . '">';
-			print $langs->trans('Rate') . ' : ' . vatrate($rate) . '%';
+			print $isreversecharge ? $langs->trans('VATReportReverseChargeRate', vatrate($x_coll[$rate]['reverse_charge_rate'], true)) : $langs->trans('Rate') . ' : ' . vatrate($rate) . '%';
 			print ' - <a class="reposition" href="' . DOL_URL_ROOT . '/compta/tva/quadri_detail.php?invoice_type=customer';
 			if ($invoice_type != 'customer' || !GETPOSTISSET('vat_rate_show') || GETPOST('vat_rate_show') != $rate) {
 				print '&amp;vat_rate_show=' . urlencode($rate);
@@ -497,8 +511,8 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 				// Payment
 				$ratiopaymentinvoice = 1;
 				if ($modetax != 1) {
-					if (($type == 0 && getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'invoice')
-						|| ($type == 1 && getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'invoice')) {
+					if (($type == 0 && getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_PRODUCT') == 'invoice')
+						|| ($type == 1 && getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_SERVICE') == 'invoice')) {
 					} else {
 						if (isset($fields['payment_amount']) && price2num($fields['ftotal_ttc'])) {
 							$ratiopaymentinvoice = ($fields['payment_amount'] / $fields['ftotal_ttc']);
@@ -514,6 +528,7 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 
 				$subtot_coll_total_ht += $temp_ht;
 				$subtot_coll_vat += $temp_vat;
+				$x_coll_ht += $temp_ht;
 				$x_coll_sum += $temp_vat;
 			}
 		}
@@ -555,7 +570,7 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 					print '<td class="left">' . dol_print_date($fields['datef'], 'day') . '</td>';
 
 					// Payment date
-					if (getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'payment') {
+					if (getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_PRODUCT') == 'payment' || getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_SERVICE') == 'payment') {
 						print '<td class="left">' . dol_print_date($fields['datep'], 'day') . '</td>';
 					} else {
 						print '<td></td>';
@@ -617,12 +632,12 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 						print '<td class="nowrap right">';
 						//print $fields['totalht']."-".$fields['payment_amount']."-".$fields['ftotal_ttc'];
 						if ($fields['payment_amount'] && $fields['ftotal_ttc']) {
-							$payment_static->id = $fields['payment_id'];
-							$payment_static->ref = $fields['payment_ref'];
-							print $payment_static->getNomUrl(2, '', '', 0) . ' ';
+							$collpayment_static->id = $fields['payment_id'];
+							$collpayment_static->ref = $fields['payment_ref'];
+							print $collpayment_static->getNomUrl(2, '', '', 0) . ' ';
 						}
-						if (($type == 0 && getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'invoice')
-							|| ($type == 1 && getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'invoice')) {
+						if (($type == 0 && getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_PRODUCT') == 'invoice')
+							|| ($type == 1 && getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_SERVICE') == 'invoice')) {
 							print $langs->trans("NA");
 						} else {
 							if (isset($fields['payment_amount']) && price2num($fields['ftotal_ttc'])) {
@@ -669,18 +684,16 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 		print '</tr>';
 	}
 
-	if (count($x_coll) == 0) {   // Show a total line if nothing shown
-		print '<tr class="liste_total">';
-		print '<td colspan="4"></td>';
-		print '<td class="right">' . $langs->trans("Total") . ':</td>';
-		if ($modetax != 1) {
-			print '<td class="nowrap right">&nbsp;</td>';
-			print '<td class="right">&nbsp;</td>';
-		}
-		print '<td class="right">' . price(price2num(0, 'MT')) . '</td>';
-		print '<td class="nowrap right">' . price(price2num(0, 'MT')) . '</td>';
-		print '</tr>';
+	print '<tr class="liste_total">';
+	print '<td colspan="4"></td>';
+	print '<td class="right">' . $langs->trans("VATReportTotalAllRates") . ':</td>';
+	if ($modetax != 1) {
+		print '<td class="nowrap right">&nbsp;</td>';
+		print '<td class="right">&nbsp;</td>';
 	}
+	print '<td class="right"><span class="amount">' . price(price2num($x_coll_ht, 'MT')) . '</span></td>';
+	print '<td class="nowrap right"><span class="amount">' . price(price2num($x_coll_sum, 'MT')) . '</span></td>';
+	print '</tr>';
 
 	// Blank line
 	print '<tr><td colspan="' . ($span + 2) . '">&nbsp;</td></tr>';
@@ -711,7 +724,7 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 		if (is_array($x_both[$rate]['paye']['detail'])) {  // @phpstan-ignore-line
 			print "<tr>";
 			print '<td class="tax_rate" colspan="' . ($span + 1) . '">';
-			print $langs->trans('Rate') . ' : ' . vatrate($rate) . '%';
+			print empty($x_paye[$rate]['reverse_charge_rate']) ? $langs->trans('Rate') . ' : ' . vatrate($rate) . '%' : $langs->trans('VATReportReverseChargeRate', vatrate($x_paye[$rate]['reverse_charge_rate'], true));
 			print ' - <a class="reposition" href="' . DOL_URL_ROOT . '/compta/tva/quadri_detail.php?invoice_type=supplier';
 			if ($invoice_type != 'supplier' || !GETPOSTISSET('vat_rate_show') || GETPOST('vat_rate_show') != $rate) {
 				print '&amp;vat_rate_show=' . urlencode($rate);
@@ -753,6 +766,7 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 
 				$subtot_paye_total_ht += $temp_ht;
 				$subtot_paye_vat += $temp_vat;
+				$x_paye_ht += $temp_ht;
 				$x_paye_sum += $temp_vat;
 			}
 
@@ -906,18 +920,16 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 		print '</tr>';
 	}
 
-	if (count($x_paye) == 0) {  // Show a total line if nothing shown
-		print '<tr class="liste_total">';
-		print '<td colspan="4"></td>';
-		print '<td class="right">' . $langs->trans("Total") . ':</td>';
-		if ($modetax != 1) {
-			print '<td class="nowrap right">&nbsp;</td>';
-			print '<td class="right">&nbsp;</td>';
-		}
-		print '<td class="right"><span class="amount">' . price(price2num(0, 'MT')) . '</span></td>';
-		print '<td class="nowrap right"><span class="amount">' . price(price2num(0, 'MT')) . '</span></td>';
-		print '</tr>';
+	print '<tr class="liste_total">';
+	print '<td colspan="4"></td>';
+	print '<td class="right">' . $langs->trans("VATReportTotalAllRates") . ':</td>';
+	if ($modetax != 1) {
+		print '<td class="nowrap right">&nbsp;</td>';
+		print '<td class="right">&nbsp;</td>';
 	}
+	print '<td class="right"><span class="amount">' . price(price2num($x_paye_ht, 'MT')) . '</span></td>';
+	print '<td class="nowrap right"><span class="amount">' . price(price2num($x_paye_sum, 'MT')) . '</span></td>';
+	print '</tr>';
 
 	print '</table>';
 	print '</div>';
@@ -926,6 +938,14 @@ if (!is_array($x_coll) || !is_array($x_paye)) {
 	print '<br><br>';
 	print '<table class="noborder centpercent">';
 	$diff = $x_coll_sum - $x_paye_sum;
+	print '<tr class="oddeven">';
+	print '<td colspan="' . $span . '">' . $langs->trans("VATReportVATDue") . '</td>';
+	print '<td class="nowrap right"><span class="amount">' . price(price2num($x_coll_sum, 'MT')) . "</span></td>\n";
+	print "</tr>\n";
+	print '<tr class="oddeven">';
+	print '<td colspan="' . $span . '">' . $langs->trans("VATReportDeductibleVAT") . '</td>';
+	print '<td class="nowrap right"><span class="amount">' . price(price2num($x_paye_sum, 'MT')) . "</span></td>\n";
+	print "</tr>\n";
 	print '<tr class="liste_total">';
 	print '<td class="liste_total" colspan="' . $span . '">' . $langs->trans("TotalToPay") . '</td>';
 	print '<td class="liste_total nowrap right"><b>' . price(price2num($diff, 'MT')) . "</b></td>\n";

@@ -48,6 +48,7 @@ require_once DOL_DOCUMENT_ROOT.'/compta/paiement/class/paiement.class.php';
 require_once DOL_DOCUMENT_ROOT.'/don/class/don.class.php';
 require_once DOL_DOCUMENT_ROOT.'/don/class/paymentdonation.class.php';
 require_once DOL_DOCUMENT_ROOT.'/compta/tva/class/tva.class.php';
+require_once DOL_DOCUMENT_ROOT.'/compta/tva/class/paymentvat.class.php';
 require_once DOL_DOCUMENT_ROOT.'/salaries/class/paymentsalary.class.php';
 require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';
 require_once DOL_DOCUMENT_ROOT.'/fourn/class/paiementfourn.class.php';
@@ -245,6 +246,7 @@ $tabpay = array();
 $tabbq = array();
 $tabtp = array();
 $tabtype = array();
+$tabsclabel = array();
 $tabmoreinfo = array();
 /** @var array<int|string,string> $tabsubledgervarious Label of the subledger accounts used by miscellaneous payments */
 $tabsubledgervarious = array();
@@ -284,8 +286,15 @@ if ($result) {
 	// one line for thirdparty record = tabtp
 	// Note: tabcompany is used to store the subledger account
 	$i = 0;
+	$rowsdone = array();
 	while ($i < $num) {
 		$obj = $db->fetch_object($result);
+
+		if (isset($rowsdone[$obj->rowid.'_'.$obj->socid])) {
+			$i++;
+			continue;
+		}
+		$rowsdone[$obj->rowid.'_'.$obj->socid] = 1;
 
 		$lineisapurchase = -1;
 		$lineisasale = -1;
@@ -435,6 +444,10 @@ if ($result) {
 				}
 			}
 
+			$nbsclinks = count(array_keys(array_column($links, 'type'), 'sc'));
+			$nbscleft = $nbsclinks;
+			$scamountleft = $amounttouse;
+
 			// Now loop on each link of record in bank (code similar to bankentries_list.php)
 			foreach ($links as $key => $val) {
 				if ($links[$key]['type'] == 'user' && !$is_sc && !$is_salary && !$is_expensereport) {
@@ -506,7 +519,9 @@ if ($result) {
 					// If we fill it here to, we must concat.
 					if ($userstatic->id > 0) {
 						if ($is_sc) {
-							$tabpay[$obj->rowid]["soclib"] .= ' '.$userstatic->getNomUrl(-1, 'accountancy', 0);
+							if ($nbsclinks == 1) {
+								$tabpay[$obj->rowid]["soclib"] .= ' '.$userstatic->getNomUrl(-1, 'accountancy', 0);
+							}
 						} else {
 							$tabpay[$obj->rowid]["soclib"] = $userstatic->getNomUrl(-1, 'accountancy', 0);
 						}
@@ -564,10 +579,24 @@ if ($result) {
 						$chargestatic->type_code = $tmpcharge->type_code;
 						$chargestatic->type_accountancy_code = $tmpcharge->type_accountancy_code;
 
-						$tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] = isset($tabtp[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] + $amounttouse : $amounttouse;
+						$nbscleft--;
+						$amountofcharge = $scamountleft;
+						if ($nbscleft > 0) {
+							$sqlpart = "SELECT SUM(CASE WHEN fk_charge = ".((int) $chargestatic->id)." THEN amount ELSE 0 END) as part, SUM(amount) as total";
+							$sqlpart .= " FROM ".MAIN_DB_PREFIX."paiementcharge";
+							$sqlpart .= " WHERE fk_bank = ".((int) $obj->rowid);
+							$objpart = $db->fetch_object($db->query($sqlpart));
+							$amountofcharge = (float) price2num($amounttouse * $objpart->part / $objpart->total, 'MT');
+						}
+						$scamountleft = (float) price2num($scamountleft - $amountofcharge, 'MT');
+
+						$tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] = isset($tabtp[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabtp[$obj->rowid][$tmpcharge->type_accountancy_code] + $amountofcharge : $amountofcharge;
+						if ($nbsclinks > 1) {
+							$tabsclabel[$obj->rowid][$tmpcharge->type_accountancy_code] = (isset($tabsclabel[$obj->rowid][$tmpcharge->type_accountancy_code]) ? $tabsclabel[$obj->rowid][$tmpcharge->type_accountancy_code].' ' : '').$chargestatic->getNomUrl(1, '30');
+						}
 					}
 
-					$tabpay[$obj->rowid]["soclib"] = $chargestatic->getNomUrl(1, '30');
+					$tabpay[$obj->rowid]["soclib"] = ($nbsclinks > 1 ? '' : $chargestatic->getNomUrl(1, '30'));
 					$tabpay[$obj->rowid]["paymentscid"] = $chargestatic->id;
 				} elseif ($links[$key]['type'] == 'payment_donation') {
 					$paymentdonstatic->id = $links[$key]['url_id'];
@@ -585,12 +614,12 @@ if ($result) {
 					$paymentsubscriptionstatic->fetch($paymentsubscriptionstatic->id);
 					$tabtp[$obj->rowid][$account_pay_subscription] = isset($tabtp[$obj->rowid][$account_pay_subscription]) ? $tabtp[$obj->rowid][$account_pay_subscription] + $amounttouse : $amounttouse;
 				} elseif ($links[$key]['type'] == 'payment_vat') {				// Payment VAT
-					$paymentvatstatic->id = $links[$key]['url_id'];
-					$paymentvatstatic->ref = (string) $links[$key]['url_id'];
-					$paymentvatstatic->label = $links[$key]['label'];
+					$tmppaymentvat = new PaymentVAT($db);
+					$tmppaymentvat->fetch($links[$key]['url_id']);
+					$paymentvatstatic->fetch($tmppaymentvat->fk_tva);
 					$tabpay[$obj->rowid]["lib"] .= ' '.$paymentvatstatic->getNomUrl(2);
-					$tabpay[$obj->rowid]["paymentvatid"] = $paymentvatstatic->id;
-					$tabtp[$obj->rowid][$account_pay_vat] = isset($tabtp[$obj->rowid][$account_pay_vat]) ? $tabtp[$obj->rowid][$account_pay_vat] + $amounttouse : $amounttouse;
+					$tabpay[$obj->rowid]["paymentvatid"] = $tmppaymentvat->id;
+					$tabtp[$obj->rowid][$account_pay_vat] = $amounttouse;
 				} elseif ($links[$key]['type'] == 'payment_salary') {
 					$paymentsalstatic->id = $links[$key]['url_id'];
 					$paymentsalstatic->ref = (string) $links[$key]['url_id'];
@@ -848,7 +877,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 					$bookkeeping->numero_compte = $k;
 					$bookkeeping->label_compte = $account_label;
 
-					$bookkeeping->label_operation = $reflabel;
+					$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 					$bookkeeping->montant = $mt;
 					$bookkeeping->sens = ($mt >= 0) ? 'D' : 'C';
 					$bookkeeping->debit = ($mt >= 0 ? $mt : 0);
@@ -860,7 +889,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 
 					// No subledger_account value for the bank line but add a specific label_operation
 					$bookkeeping->subledger_account = '';
-					$bookkeeping->label_operation = $reflabel;
+					$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 					$bookkeeping->entity = $conf->entity;
 
 					$totaldebit += $bookkeeping->debit;
@@ -890,14 +919,15 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 					if ($mt) {
 						$lettering = false;
 
+						$tplabel = $tabsclabel[$key][$k] ?? ($val['soclib'] ?? '');
 						$reflabel = '';
 						if (!empty($val['lib'])) {
-							$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($val['soclib']) ? " / " : "");
+							$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($tplabel) ? " / " : "");
 						}
 						if ($tabtype[$key] == 'banktransfert') {
 							$reflabel .= dol_string_nohtmltag($langs->transnoentitiesnoconv('TransitionalAccount').' '.$account_transfer);
 						} else {
-							$reflabel .= dol_string_nohtmltag($val['soclib'] ?? '');
+							$reflabel .= dol_string_nohtmltag($tplabel);
 						}
 
 						$bookkeeping = new BookKeeping($db);
@@ -907,7 +937,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 						$bookkeeping->fk_doc = (int) $key;
 						$bookkeeping->fk_docdet = $val["fk_bank"];
 
-						$bookkeeping->label_operation = $reflabel;
+						$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 						$bookkeeping->montant = $mt;
 						$bookkeeping->sens = ($mt < 0) ? 'D' : 'C';
 						$bookkeeping->debit = ($mt < 0 ? -$mt : 0);
@@ -1032,7 +1062,7 @@ if (!$error && $action == 'writebookkeeping' && $user->hasRight('accounting', 'b
 								$bookkeeping->label_compte = $accountingaccountsuspense->label;
 							}
 						}
-						$bookkeeping->label_operation = $reflabel;
+						$bookkeeping->label_operation = dol_trunc($reflabel, 254);
 						$bookkeeping->entity = $conf->entity;
 
 						$totaldebit += $bookkeeping->debit;
@@ -1252,14 +1282,15 @@ if ($action == 'exportcsv' && $user->hasRight('accounting', 'bind', 'write')) {	
 		if (is_array($tabtp[$key])) {
 			foreach ($tabtp[$key] as $k => $mt) {
 				if ($mt) {
+					$tplabel = $tabsclabel[$key][$k] ?? ($val['soclib'] ?? '');
 					$reflabel = '';
 					if (!empty($val['lib'])) {
-						$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($val['soclib']) ? " / " : "");
+						$reflabel .= dol_string_nohtmltag($val['lib']).(!empty($tplabel) ? " / " : "");
 					}
 					if ($tabtype[$key] == 'banktransfert') {
 						$reflabel .= dol_string_nohtmltag($langs->transnoentitiesnoconv('TransitionalAccount').' '.$account_transfer);
 					} else {
-						$reflabel .= dol_string_nohtmltag($val['soclib'] ?? '');
+						$reflabel .= dol_string_nohtmltag($tplabel);
 					}
 
 					print '"'.$key.'"'.$sep;
@@ -1546,14 +1577,15 @@ if (empty($action) || $action == 'view') {
 		if (is_array($tabtp[$key])) {
 			foreach ($tabtp[$key] as $k => $mt) {
 				if ($mt) {
+					$tplabel = $tabsclabel[$key][$k] ?? ($val['soclib'] ?? '');
 					$reflabel = '';
 					if (!empty($val['lib'])) {
-						$reflabel .= $val['lib'].(!empty($val['soclib']) ? " / " : "");
+						$reflabel .= $val['lib'].(!empty($tplabel) ? " / " : "");
 					}
 					if ($tabtype[$key] == 'banktransfert') {
 						$reflabel .= $langs->trans('TransitionalAccount').' '.$account_transfer;
 					} else {
-						$reflabel .= isset($val['soclib']) ? $val['soclib'] : "";
+						$reflabel .= $tplabel;
 					}
 
 					print '<!-- Thirdparty bank.rowid='.$key.'=accounting_bookkeeping.fk_doc (accounting_bookkeeping.doc_type=\'bank\') type='.$tabpay[$key]['type'].' ref='.$tabpay[$key]['ref'].' -->';
@@ -1816,14 +1848,14 @@ function getSourceDocRef($val, $typerecord)
 		$sqlmid .= " WHERE s.rowid=".((int) $val["paymentsalid"]);
 		$ref = $langs->transnoentitiesnoconv("SalaryPayment");
 	} elseif ($typerecord == 'sc') {
-		$sqlmid = 'SELECT sc.rowid as ref';
+		$sqlmid = 'SELECT sc.fk_charge as ref';
 		$sqlmid .= " FROM ".MAIN_DB_PREFIX."paiementcharge as sc";
-		$sqlmid .= " WHERE sc.rowid=".((int) $val["paymentscid"]);
+		$sqlmid .= " WHERE sc.fk_bank = ".((int) $val["fk_bank"]);
 		$ref = $langs->transnoentitiesnoconv("SocialContribution");
 	} elseif ($typerecord == 'payment_vat') {
-		$sqlmid = 'SELECT pv.fk_tva as ref';	// paymentvatid is the id of the payment, the ref is the id of the VAT declaration it pays
+		$sqlmid = 'SELECT pv.fk_tva as ref';
 		$sqlmid .= " FROM ".MAIN_DB_PREFIX."payment_vat as pv";
-		$sqlmid .= " WHERE pv.rowid=".((int) $val["paymentvatid"]);
+		$sqlmid .= " WHERE pv.fk_bank = ".((int) $val["fk_bank"]);
 		$ref = $langs->transnoentitiesnoconv("PaymentVat");
 	} elseif ($typerecord == 'payment_donation') {
 		$sqlmid = 'SELECT payd.fk_donation as ref';

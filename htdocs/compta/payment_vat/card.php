@@ -180,7 +180,14 @@ print '<tr><td>'.$langs->trans('Mode').'</td><td>'.$langs->trans("PaymentType".$
 print '<tr><td>'.$langs->trans('Numero').'</td><td>'.dol_escape_htmltag($object->num_payment).'</td></tr>';
 
 // Montant
-print '<tr><td>'.$langs->trans('Amount').'</td><td>'.price($object->amount, 0, $outputlangs, 1, -1, -1, $conf->currency).'</td></tr>';
+$amount = $object->amount;
+if ($object->bank_line > 0) {
+	$resql = $db->query("SELECT SUM(amount) as total FROM ".MAIN_DB_PREFIX."payment_vat WHERE fk_bank = ".((int) $object->bank_line));
+	if ($resql) {
+		$amount = $db->fetch_object($resql)->total;
+	}
+}
+print '<tr><td>'.$langs->trans('Amount').'</td><td>'.price($amount, 0, $outputlangs, 1, -1, -1, $conf->currency).'</td></tr>';
 
 // Note
 print '<tr><td>'.$langs->trans('Note').'</td><td class="wordbreak sensiblehtmlcontent">'.dol_string_onlythesehtmltags(dol_htmlcleanlastbr($object->note_private)).'</td></tr>';
@@ -216,7 +223,11 @@ $sql = 'SELECT f.rowid as scid, f.label as label, f.paye, f.amount as tva_amount
 $sql .= ' FROM '.MAIN_DB_PREFIX.'payment_vat as pf,'.MAIN_DB_PREFIX.'tva as f';
 $sql .= ' WHERE pf.fk_tva = f.rowid';
 $sql .= ' AND f.entity = '.((int) $conf->entity);
-$sql .= ' AND pf.rowid = '.((int) $object->id);
+if ($object->bank_line > 0) {
+	$sql .= ' AND pf.fk_bank = '.((int) $object->bank_line);
+} else {
+	$sql .= ' AND pf.rowid = '.((int) $object->id);
+}
 
 dol_syslog("compta/payment_vat/card.php", LOG_DEBUG);
 $resql = $db->query($sql);

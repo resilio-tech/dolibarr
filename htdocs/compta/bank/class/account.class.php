@@ -533,11 +533,15 @@ class Account extends CommonObject
 
 	/**
 	 * Return the version of the credit transfer file made from this account, the one of the setup when the account has none.
+	 * An account at a Swiss or Liechtenstein bank always gets pain.001.001.09.
 	 *
 	 * @return string	One of self::SEPA_TRANSFER_SCHEMA_VERSIONS
 	 */
 	public function getSepaTransferSchemaVersion()
 	{
+		if (in_array(strtoupper(substr(preg_replace('/\s/', '', (string) $this->iban), 0, 2)), array('CH', 'LI'), true)) {
+			return '9';
+		}
 		if (in_array($this->sepa_transfer_schema_version, self::SEPA_TRANSFER_SCHEMA_VERSIONS, true)) {
 			return $this->sepa_transfer_schema_version;
 		}
@@ -2566,7 +2570,7 @@ class AccountLine extends CommonObjectLine
 		}
 
 		// Protection to avoid any delete of accounted lines. Protection on by default
-		if (!getDolGlobalString('BANK_ALLOW_TRANSACTION_DELETION_EVEN_IF_IN_ACCOUNTING')) {
+		if (isModEnabled('accounting') && !getDolGlobalString('BANK_ALLOW_TRANSACTION_DELETION_EVEN_IF_IN_ACCOUNTING')) {
 			$sql = "SELECT COUNT(rowid) as nb FROM ".MAIN_DB_PREFIX."accounting_bookkeeping WHERE doc_type = 'bank' AND fk_doc = ".((int) $this->id);
 			$resql = $this->db->query($sql);
 			if ($resql) {
