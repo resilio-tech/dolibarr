@@ -82,6 +82,11 @@ class PaymentVAT extends CommonObject
 	public $amounts = array(); // Array of amounts
 
 	/**
+	 * @var array<int,int>	Id of the payment line created for each VAT return, by id of VAT return
+	 */
+	public $paymentids = array();
+
+	/**
 	 * @var int ID
 	 */
 	public $fk_typepaiement;
@@ -233,55 +238,45 @@ class PaymentVAT extends CommonObject
 
 		$this->db->begin();
 
-		if ($totalamount != 0) {
+		foreach ($this->amounts as $contribid => $amount) {
+			if ($amount == 0) {
+				continue;
+			}
+
 			$sql = "INSERT INTO ".MAIN_DB_PREFIX."payment_vat (fk_tva, datec, datep, amount,";
 			$sql .= " fk_typepaiement, num_paiement, note, fk_user_creat, fk_bank)";
-			$sql .= " VALUES (".((int) $this->chid).", '".$this->db->idate($now)."',";
+			$sql .= " VALUES (".((int) $contribid).", '".$this->db->idate($now)."',";
 			$sql .= " '".$this->db->idate($this->datepaye)."',";
-			$sql .= " ".((float) $totalamount).",";
+			$sql .= " ".((float) $amount).",";
 			$sql .= " ".((int) $this->paiementtype).", '".$this->db->escape($this->num_payment)."', '".$this->db->escape($this->note)."', ".((int) $user->id).",";
 			$sql .= " 0)";
 
 			$resql = $this->db->query($sql);
-			if ($resql) {
-				$this->id = $this->db->last_insert_id(MAIN_DB_PREFIX."payment_vat");
-
-				// Insert table of amounts / invoices
-				foreach ($this->amounts as $key => $amount) {
-					$contribid = $key;
-					if (is_numeric($amount) && $amount != 0) {
-						$amount = (float) price2num($amount);
-
-						// If we want to closed paid invoices
-						if ($closepaidvat) {
-							$contrib = new Tva($this->db);
-							$contrib->fetch($contribid);
-							$paiement = $contrib->getSommePaiement();
-							//$creditnotes=$contrib->getSumCreditNotesUsed();
-							$creditnotes = 0;
-							//$deposits=$contrib->getSumDepositsUsed();
-							$deposits = 0;
-							$alreadypayed = (float) price2num($paiement + $creditnotes + $deposits, 'MT');
-							$remaintopay = (float) price2num($contrib->amount - $paiement - $creditnotes - $deposits, 'MT');
-							if ($remaintopay == 0) {
-								$result = $contrib->setPaid($user);
-							} else {
-								dol_syslog("Remain to pay for conrib ".$contribid." not null. We do nothing.");
-							}
-						}
-					}
-				}
-			} else {
+			if (!$resql) {
 				$error++;
+				break;
+			}
+			$this->paymentids[$contribid] = $this->db->last_insert_id(MAIN_DB_PREFIX."payment_vat");
+
+			if ($closepaidvat) {
+				$contrib = new Tva($this->db);
+				$contrib->fetch($contribid);
+				$remaintopay = (float) price2num($contrib->amount - $contrib->getSommePaiement(), 'MT');
+				if ($remaintopay == 0) {
+					$contrib->setPaid($user);
+				} else {
+					dol_syslog("Remain to pay for conrib ".$contribid." not null. We do nothing.");
+				}
 			}
 		}
+		$this->id = (int) reset($this->paymentids);
 
 		$result = $this->call_trigger('PAYMENTVAT_CREATE', $user);
 		if ($result < 0) {
 			$error++;
 		}
 
-		if ($totalamount != 0 && !$error) {
+		if (!$error) {
 			$this->amount = $totalamount;
 			$this->total = $totalamount; // deprecated
 			$this->db->commit();
@@ -450,9 +445,26 @@ class PaymentVAT extends CommonObject
 	 */
 	public function delete($user, $notrigger = 0)
 	{
+		global $langs;
+
 		$error = 0;
 
 		dol_syslog(get_class($this)."::delete");
+
+		$sql = "SELECT COUNT(t.rowid) as nb";
+		$sql .= " FROM ".MAIN_DB_PREFIX."payment_vat as p";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."tva as t ON t.rowid = p.fk_tva";
+		$sql .= " WHERE t.paye = 1";
+		if ($this->bank_line > 0) {
+			$sql .= " AND p.fk_bank = ".((int) $this->bank_line);
+		} else {
+			$sql .= " AND p.rowid = ".((int) $this->id);
+		}
+		$resql = $this->db->query($sql);
+		if ($this->db->fetch_object($resql)->nb > 0) {
+			$this->error = $langs->trans('CantRemovePaymentVATPaid');
+			return -1;
+		}
 
 		$this->db->begin();
 
@@ -470,7 +482,11 @@ class PaymentVAT extends CommonObject
 
 		if (!$error) {
 			$sql = "DELETE FROM ".MAIN_DB_PREFIX."payment_vat";
-			$sql .= " WHERE rowid=".((int) $this->id);
+			if ($this->bank_line > 0) {
+				$sql .= " WHERE fk_bank = ".((int) $this->bank_line);
+			} else {
+				$sql .= " WHERE rowid = ".((int) $this->id);
+			}
 
 			dol_syslog(get_class($this)."::delete", LOG_DEBUG);
 			$resql = $this->db->query($sql);
@@ -621,29 +637,18 @@ class PaymentVAT extends CommonObject
 					dol_print_error($this->db);
 				}
 
-				// Add link 'payment', 'payment_supplier', 'payment_sc' in bank_url between payment and bank transaction
-				$url = '';
-				if ($mode == 'payment_vat') {
-					$url = DOL_URL_ROOT.'/compta/payment_vat/card.php?id=';
-				}
-				if ($url) {
-					$result = $acc->add_url_line($bank_line_id, $this->id, $url, '(paiement)', $mode);
+				foreach ($this->paymentids as $tvaid => $paymentid) {
+					$result = $acc->add_url_line($bank_line_id, $paymentid, DOL_URL_ROOT.'/compta/payment_vat/card.php?id=', '(paiement)', $mode);
 					if ($result <= 0) {
 						$error++;
 						dol_print_error($this->db);
 					}
-				}
 
-				// Add link 'company' in bank_url between invoice and bank transaction (for each invoice concerned by payment)
-				$linkaddedforthirdparty = array();
-				foreach ($this->amounts as $key => $value) {
-					if ($mode == 'payment_vat') {
-						$tva = new Tva($this->db);
-						$tva->fetch($key);
-						$result = $acc->add_url_line($bank_line_id, $tva->id, DOL_URL_ROOT.'/compta/tva/card.php?id=', '('.$tva->label.')', 'vat');
-						if ($result <= 0) {
-							dol_print_error($this->db);
-						}
+					$tva = new Tva($this->db);
+					$tva->fetch($tvaid);
+					$result = $acc->add_url_line($bank_line_id, $tva->id, DOL_URL_ROOT.'/compta/tva/card.php?id=', '('.$tva->label.')', 'vat');
+					if ($result <= 0) {
+						dol_print_error($this->db);
 					}
 				}
 			} else {
@@ -670,7 +675,7 @@ class PaymentVAT extends CommonObject
 	public function update_fk_bank($id_bank)
 	{
 		// phpcs:enable
-		$sql = "UPDATE ".MAIN_DB_PREFIX."payment_vat SET fk_bank = ".((int) $id_bank)." WHERE rowid = ".((int) $this->id);
+		$sql = "UPDATE ".MAIN_DB_PREFIX."payment_vat SET fk_bank = ".((int) $id_bank)." WHERE rowid IN (".$this->db->sanitize(implode(',', $this->paymentids)).")";
 
 		dol_syslog(get_class($this)."::update_fk_bank", LOG_DEBUG);
 		$result = $this->db->query($sql);
