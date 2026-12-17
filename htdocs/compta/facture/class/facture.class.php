@@ -28,6 +28,7 @@
  * Copyright (C) 2026		Lionel Vessiller		<lvessiller@open-dsi.fr>
  * Copyright (C) 2026		José MARTINEZ			<jose.martinez@pichinov.com>
  * Copyright (C) 2026		Nick Fragoulis
+ * Copyright (C) 2026		Joachim Kueter			<git-jk@bloxera.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -848,7 +849,7 @@ class Facture extends CommonInvoice
 					$exp = new Expedition($this->db);
 					$exp->fetch($this->origin_id);
 					$exp->fetchObjectLinked(null, '', null, '', 'OR', 1, 'sourcetype', 0);
-					if (count($exp->linkedObjectsIds['commande']) > 0) {
+					if (!empty($exp->linkedObjectsIds['commande']) && is_array($exp->linkedObjectsIds['commande'])) {
 						foreach ($exp->linkedObjectsIds['commande'] as $key => $value) {
 							$originforcontact = 'commande';
 							if (is_object($value)) {
@@ -3996,16 +3997,18 @@ class Facture extends CommonInvoice
 			if (!$error) {
 				// Rename directory in index entry if dir was a temporary ref
 				if (preg_match('/^[\(]?PROV/i', $this->ref)) {
-					// Now we rename also files into index
-					$sql = 'UPDATE '.MAIN_DB_PREFIX."ecm_files set filename = CONCAT('".$this->db->escape($this->newref)."', SUBSTR(filename, ".(strlen($this->ref) + 1).")), filepath = 'facture/".$this->db->escape($this->newref)."'";
-					$sql .= " WHERE filename LIKE '".$this->db->escape($this->ref)."%' AND filepath = 'facture/".$this->db->escape($this->ref)."' and entity = ".(int) $conf->entity;
+					// Now we rename also files into index.
+					// The index stores the path relative to DOL_DATA_ROOT, so it starts with the entity number outside the first entity.
+					$relativedir = preg_replace('/^'.preg_quote(DOL_DATA_ROOT, '/').'\//', '', $conf->invoice->dir_output).'/';
+					$sql = 'UPDATE '.MAIN_DB_PREFIX."ecm_files set filename = CONCAT('".$this->db->escape($this->newref)."', SUBSTR(filename, ".(strlen($this->ref) + 1).")), filepath = '".$this->db->escape($relativedir.$this->newref)."'";
+					$sql .= " WHERE filename LIKE '".$this->db->escape($this->ref)."%' AND filepath = '".$this->db->escape($relativedir.$this->ref)."' and entity = ".(int) $conf->entity;
 					$resql = $this->db->query($sql);
 					if (!$resql) {
 						$error++;
 						$this->error = $this->db->lasterror();
 					}
-					$sql = 'UPDATE '.MAIN_DB_PREFIX."ecm_files set filepath = 'facture/".$this->db->escape($this->newref)."'";
-					$sql .= " WHERE filepath = 'facture/".$this->db->escape($this->ref)."' and entity = ".(int) $conf->entity;
+					$sql = 'UPDATE '.MAIN_DB_PREFIX."ecm_files set filepath = '".$this->db->escape($relativedir.$this->newref)."'";
+					$sql .= " WHERE filepath = '".$this->db->escape($relativedir.$this->ref)."' and entity = ".(int) $conf->entity;
 					$resql = $this->db->query($sql);
 					if (!$resql) {
 						$error++;
@@ -4401,7 +4404,7 @@ class Facture extends CommonInvoice
 			$txlocaltax1 = (float) price2num($txlocaltax1);
 			$txlocaltax2 = (float) price2num($txlocaltax2);
 
-			if ($price_base_type == 'HT') {
+			if ($price_base_type != 'TTC') {
 				$pu = $pu_ht;
 			} else {
 				$pu = $pu_ttc;
@@ -4967,6 +4970,11 @@ class Facture extends CommonInvoice
 
 		// Progress should never be changed for discount lines
 		if (($line->info_bits & 2) == 2) {
+			return;
+		}
+
+		// Progress can be changed on a draft invoice only: a validated invoice must not be modified
+		if ($this->status != self::STATUS_DRAFT) {
 			return;
 		}
 
