@@ -51,6 +51,44 @@ $conf->global->MAIN_DISABLE_ALL_MAILS = 1;
 class AdminLibTest extends CommonClassTest
 {
 	/**
+	 * @var stdClass Version constant as stored in database before the test
+	 */
+	private $savedversionlastupgrade;
+
+	/**
+	 * @var string[] Temporary migration files written by the test
+	 */
+	private $migrationfiles = array();
+
+	/**
+	 * Save the version constant before each test
+	 *
+	 * @return	void
+	 */
+	protected function setUp(): void
+	{
+		parent::setUp();
+		$this->savedversionlastupgrade = $this->fetchVersionLastUpgrade();
+	}
+
+	/**
+	 * Restore the version constant and remove the temporary migration files after each test
+	 *
+	 * @return	void
+	 */
+	protected function tearDown(): void
+	{
+		global $db;
+
+		dolibarr_set_const($db, 'MAIN_VERSION_LAST_UPGRADE', $this->savedversionlastupgrade->value, 'chaine', 0, $this->savedversionlastupgrade->note, 0);
+		foreach ($this->migrationfiles as $file) {
+			unlink($file);
+		}
+		$this->migrationfiles = array();
+		parent::tearDown();
+	}
+
+	/**
 	 * testVersionCompare
 	 *
 	 * @return	void
@@ -125,6 +163,100 @@ class AdminLibTest extends CommonClassTest
 		$this->assertFalse(isNewerReleaseOfSameMajorVersion('24.4.4', '24.3.2'));
 		$this->assertFalse(isNewerReleaseOfSameMajorVersion('23.0.4', '24.4.4'));
 		$this->assertFalse(isNewerReleaseOfSameMajorVersion('24.4.4', '25.0.0'));
+	}
+
+	/**
+	 * Write a temporary migration file that marks the version constant as replayed after the given requests
+	 *
+	 * @param	string	$sql	SQL requests to run before the mark
+	 * @return	string			Full path of the file
+	 */
+	private function writeMigrationFile(string $sql): string
+	{
+		$file = tempnam(sys_get_temp_dir(), 'migration');
+		file_put_contents($file, $sql."UPDATE llx_const SET note = 'replayed' WHERE name = 'MAIN_VERSION_LAST_UPGRADE' AND entity = 0;\n");
+		$this->migrationfiles[] = $file;
+		return $file;
+	}
+
+	/**
+	 * Return the version constant as stored in database
+	 *
+	 * @return	stdClass	Object with properties value and note
+	 */
+	private function fetchVersionLastUpgrade(): stdClass
+	{
+		global $db;
+
+		$resql = $db->query("SELECT value, note FROM ".MAIN_DB_PREFIX."const WHERE name = 'MAIN_VERSION_LAST_UPGRADE' AND entity = 0");
+		return $db->fetch_object($resql);
+	}
+
+	/**
+	 * testUpgradeDatabaseReplaysTheFileWhenTheClaimIsWon
+	 *
+	 * @return	void
+	 */
+	public function testUpgradeDatabaseReplaysTheFileWhenTheClaimIsWon()
+	{
+		global $conf, $db;
+
+		dolibarr_set_const($db, 'MAIN_VERSION_LAST_UPGRADE', '24.0.1', 'chaine', 0, '', 0);
+		$file = $this->writeMigrationFile('');
+
+		$this->assertTrue(upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, '24.0.1', $file));
+		$this->assertEquals(DOL_VERSION, $this->fetchVersionLastUpgrade()->value);
+		$this->assertEquals('replayed', $this->fetchVersionLastUpgrade()->note);
+		$this->assertEquals(DOL_VERSION, $conf->global->MAIN_VERSION_LAST_UPGRADE);
+	}
+
+	/**
+	 * testUpgradeDatabaseDoesNothingWhenTheClaimIsLost
+	 *
+	 * @return	void
+	 */
+	public function testUpgradeDatabaseDoesNothingWhenTheClaimIsLost()
+	{
+		global $db;
+
+		dolibarr_set_const($db, 'MAIN_VERSION_LAST_UPGRADE', DOL_VERSION, 'chaine', 0, '', 0);
+		$file = $this->writeMigrationFile('');
+
+		$this->assertFalse(upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, '24.0.1', $file));
+		$this->assertEquals(DOL_VERSION, $this->fetchVersionLastUpgrade()->value);
+		$this->assertEquals('', $this->fetchVersionLastUpgrade()->note);
+	}
+
+	/**
+	 * testUpgradeDatabaseKeepsTheNewVersionWhenARequestFails
+	 *
+	 * @return	void
+	 */
+	public function testUpgradeDatabaseKeepsTheNewVersionWhenARequestFails()
+	{
+		global $db;
+
+		dolibarr_set_const($db, 'MAIN_VERSION_LAST_UPGRADE', '24.0.1', 'chaine', 0, '', 0);
+		$file = $this->writeMigrationFile("UPDATE llx_const SET;\n");
+
+		$this->assertTrue(upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, '24.0.1', $file));
+		$this->assertEquals(DOL_VERSION, $this->fetchVersionLastUpgrade()->value);
+		$this->assertEquals('replayed', $this->fetchVersionLastUpgrade()->note);
+	}
+
+	/**
+	 * testUpgradeDatabaseKeepsTheOldVersionWhenTheFileIsMissing
+	 *
+	 * @return	void
+	 */
+	public function testUpgradeDatabaseKeepsTheOldVersionWhenTheFileIsMissing()
+	{
+		global $db;
+
+		dolibarr_set_const($db, 'MAIN_VERSION_LAST_UPGRADE', '24.0.1', 'chaine', 0, '', 0);
+
+		$this->assertFalse(upgradeDatabaseToNewerReleaseOfSameMajorVersion($db, '24.0.1', sys_get_temp_dir().'/nosuchmigrationfile.sql'));
+		$this->assertEquals('24.0.1', $this->fetchVersionLastUpgrade()->value);
 	}
 
 	/**
