@@ -312,6 +312,11 @@ if ($refresh === true) {
 
 		$x_coll = tax_by_rate('vat', $db, $y, 0, 0, 0, $modetax, 'sell', $m);
 		$x_paye = tax_by_rate('vat', $db, $y, 0, 0, 0, $modetax, 'buy', $m);
+		foreach ($x_paye as $my_paye_rate => $paye) {
+			if (!empty($paye['reverse_charge_rate'])) {
+				$x_coll[$my_paye_rate] = $paye;
+			}
+		}
 
 		$x_both = array();
 		//now, from these two arrays, get another array with one rate per line
@@ -441,6 +446,7 @@ if ($refresh === true) {
 		foreach (array_keys($x_coll) as $rate) {
 			$subtot_coll_total_ht = 0;
 			$subtot_coll_vat = 0;
+			$taxmodedirection = empty($x_coll[$rate]['reverse_charge_rate']) ? 'SELL' : 'BUY';
 
 			foreach ($x_both[$rate]['coll']['detail'] as $index => $fields) {
 				// Payment
@@ -457,8 +463,8 @@ if ($refresh === true) {
 						$type = 1;
 					}
 
-					if (($type == 0 && getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'invoice')
-						|| ($type == 1 && getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'invoice')) {
+					if (($type == 0 && getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_PRODUCT') == 'invoice')
+						|| ($type == 1 && getDolGlobalString('TAX_MODE_'.$taxmodedirection.'_SERVICE') == 'invoice')) {
 						//print $langs->trans("NA");
 					} else {
 						if (isset($fields['payment_amount']) && price2num($fields['ftotal_ttc'])) {
@@ -496,8 +502,8 @@ if ($refresh === true) {
 						$type = 1;
 					}
 
-					if (($type == 0 && getDolGlobalString('TAX_MODE_SELL_PRODUCT') == 'invoice')
-						|| ($type == 1 && getDolGlobalString('TAX_MODE_SELL_SERVICE') == 'invoice')) {
+					if (($type == 0 && getDolGlobalString('TAX_MODE_BUY_PRODUCT') == 'invoice')
+						|| ($type == 1 && getDolGlobalString('TAX_MODE_BUY_SERVICE') == 'invoice')) {
 						//print $langs->trans("NA");
 					} else {
 						if (isset($fields['payment_amount']) && price2num($fields['ftotal_ttc'])) {

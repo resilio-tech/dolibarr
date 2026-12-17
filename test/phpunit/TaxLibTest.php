@@ -154,6 +154,169 @@ class TaxLibTest extends PHPUnit\Framework\TestCase
 	}
 
 	/**
+	 * Supplier invoices with reverse charge get one block per reverse charge rate, with the VAT booked in accounting.
+	 *
+	 * @return void
+	 */
+	public function testReverseChargeSupplierInvoicesByRate(): void
+	{
+		global $db, $conf, $mysoc;
+		if (isModEnabled('multicompany')) {
+			$this->markTestSkipped('This fixture uses an isolated entity without Multicompany sharing.');
+		}
+		$savedconf = $conf;
+		$savedcountrycode = $mysoc->country_code;
+		$conf = clone $conf;
+		$conf->global = clone $conf->global;
+		$conf->entity = 90040373;
+		$conf->global->TAX_MODE_BUY_PRODUCT = 'invoice';
+		$conf->global->MAIN_MAX_DECIMALS_TOT = 2;
+		$mysoc->country_code = 'FR';
+		$db->begin();
+		try {
+			$socid = $this->createReverseChargeFixture();
+			$this->assertNotFalse($db->query('INSERT INTO '.MAIN_DB_PREFIX."product (ref, entity, label, fk_product_type, tva_tx) VALUES ('TEST160-PRODUCT', ".((int) $conf->entity).", 'Product at 10%', 0, 10)"), (string) $db->lasterror());
+			$productid = $db->last_insert_id(MAIN_DB_PREFIX.'product');
+			$this->createSupplierInvoiceLinesFixture($socid, 1, 'RC', array(array('NULL', 18356.38, 0), array($productid, 1000, 0)));
+			$this->createSupplierInvoiceLinesFixture($socid, 1, 'RC-CREDIT', array(array($productid, -100, 0)), 2);
+			$this->createSupplierInvoiceLinesFixture($socid, 1, 'RC-WITH-VAT', array(array('NULL', 100, 20), array('NULL', 50, 0)));
+			$this->createSupplierInvoiceLinesFixture($socid, 0, 'NORMAL', array(array('NULL', 500, 0)));
+
+			$report = tax_by_rate('vat', $db, 0, 0, 0, 0, 0, 'buy');
+			$this->assertIsArray($report);
+			$this->assertEqualsCanonicalizing(array('RC 20', 'RC 10', '0.000', '20.000'), array_keys($report));
+			$this->assertSame('20', $report['RC 20']['reverse_charge_rate']);
+			$this->assertEquals(18356.38, $report['RC 20']['totalht']);
+			$this->assertEquals(3671.28, $report['RC 20']['vat']);
+			$this->assertEquals(array(3671.28), $report['RC 20']['vat_list']);
+			$this->assertSame('10', $report['RC 10']['reverse_charge_rate']);
+			$this->assertEquals(900, $report['RC 10']['totalht']);
+			$this->assertEquals(90, $report['RC 10']['vat']);
+			$this->assertArrayNotHasKey('reverse_charge_rate', $report['0.000']);
+			$this->assertEquals(550, $report['0.000']['totalht']);
+			$this->assertEquals(0, $report['0.000']['vat']);
+			$this->assertEquals(100, $report['20.000']['totalht']);
+			$this->assertEquals(20, $report['20.000']['vat']);
+
+			$conf->global->MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS = 1;
+			$report = tax_by_rate('vat', $db, 0, 0, 0, 0, 0, 'buy');
+			$this->assertIsArray($report);
+			$this->assertEqualsCanonicalizing(array('RC 20', 'RC 10', '20.000'), array_keys($report));
+			$this->assertEquals(3671.28, $report['RC 20']['vat']);
+			$this->assertEquals(90, $report['RC 10']['vat']);
+			unset($conf->global->MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS);
+
+			$mysoc->country_code = 'CH';
+			$report = tax_by_rate('vat', $db, 0, 0, 0, 0, 0, 'buy');
+			$this->assertIsArray($report);
+			$this->assertEqualsCanonicalizing(array('0.000', '20.000'), array_keys($report));
+			$this->assertEquals(19806.38, $report['0.000']['totalht']);
+			$this->assertEquals(0, $report['0.000']['vat']);
+
+			$conf->global->MAIN_NOT_INCLUDE_ZERO_VAT_IN_REPORTS = 1;
+			$report = tax_by_rate('vat', $db, 0, 0, 0, 0, 0, 'buy');
+			$this->assertIsArray($report);
+			$this->assertSame(array('20.000'), array_keys($report));
+		} finally {
+			$db->rollback();
+			$conf = $savedconf;
+			$mysoc->country_code = $savedcountrycode;
+		}
+	}
+
+	/**
+	 * With purchases on payment date, each payment of a reverse charge invoice carries its share of the reverse charge VAT.
+	 *
+	 * @return void
+	 */
+	public function testReverseChargeSupplierInvoicePaidOverTwoMonths(): void
+	{
+		global $db, $conf, $mysoc;
+		if (isModEnabled('multicompany')) {
+			$this->markTestSkipped('This fixture uses an isolated entity without Multicompany sharing.');
+		}
+		$savedconf = $conf;
+		$savedcountrycode = $mysoc->country_code;
+		$conf = clone $conf;
+		$conf->global = clone $conf->global;
+		$conf->entity = 90040373;
+		$conf->global->TAX_MODE_BUY_PRODUCT = 'payment';
+		$conf->global->MAIN_MAX_DECIMALS_TOT = 2;
+		$mysoc->country_code = 'FR';
+		$db->begin();
+		try {
+			$socid = $this->createReverseChargeFixture();
+			$invoiceid = $this->createSupplierInvoiceLinesFixture($socid, 1, 'RC', array(array('NULL', 18356.38, 0)));
+			foreach (array(11, 12) as $month) {
+				$sql = 'INSERT INTO '.MAIN_DB_PREFIX.'paiementfourn (ref, entity, datep, amount, fk_paiement, fk_bank)';
+				$sql .= " VALUES ('TEST160-".$month."', ".((int) $conf->entity).", '2100-".$month."-15', 9178.19, 2, 0)";
+				$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+				$paymentid = $db->last_insert_id(MAIN_DB_PREFIX.'paiementfourn');
+				$sql = 'INSERT INTO '.MAIN_DB_PREFIX.'paiementfourn_facturefourn (fk_paiementfourn, fk_facturefourn, amount)';
+				$sql .= ' VALUES ('.((int) $paymentid).', '.((int) $invoiceid).', 9178.19)';
+				$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+			}
+
+			foreach (array(11, 12) as $month) {
+				$report = tax_by_rate('vat', $db, 2100, 0, 0, 0, 0, 'buy', $month);
+				$this->assertIsArray($report);
+				$this->assertSame(array('RC 20'), array_keys($report));
+				$this->assertEquals(array(3671.28), $report['RC 20']['vat_list']);
+				$this->assertEquals(1835.64, price2num($report['RC 20']['vat_list'][0] * $report['RC 20']['payment_amount'][0] / $report['RC 20']['ftotal_ttc'][0], 'MT'));
+			}
+		} finally {
+			$db->rollback();
+			$conf = $savedconf;
+			$mysoc->country_code = $savedcountrycode;
+		}
+	}
+
+	/**
+	 * Create a supplier and a 20% default VAT rate for France in the isolated entity.
+	 *
+	 * @return int Supplier id
+	 */
+	private function createReverseChargeFixture(): int
+	{
+		global $db, $conf;
+		$this->assertNotFalse($db->query('INSERT INTO '.MAIN_DB_PREFIX."c_tva (fk_pays, taux, entity, active) SELECT rowid, 20, ".((int) $conf->entity).", 1 FROM ".MAIN_DB_PREFIX."c_country WHERE code = 'FR'"), (string) $db->lasterror());
+		$this->assertNotFalse($db->query('INSERT INTO '.MAIN_DB_PREFIX."societe (nom, entity) VALUES ('Reverse charge supplier', ".((int) $conf->entity).')'), (string) $db->lasterror());
+		return (int) $db->last_insert_id(MAIN_DB_PREFIX.'societe');
+	}
+
+	/**
+	 * Create a validated supplier invoice dated 2100-01-01 with product lines given as (product id or 'NULL', amount excl. VAT, VAT rate).
+	 *
+	 * @param int $socid Supplier id
+	 * @param int $reversecharge 1 when the invoice is marked as reverse charge
+	 * @param string $ref Suffix of the invoice ref
+	 * @param array<array{0:int|string,1:float,2:float}> $lines Lines of the invoice
+	 * @param int $type Invoice type
+	 * @return int Invoice id
+	 */
+	private function createSupplierInvoiceLinesFixture(int $socid, int $reversecharge, string $ref, array $lines, int $type = 0): int
+	{
+		global $db, $conf;
+		$totalht = 0;
+		$totalvat = 0;
+		foreach ($lines as $line) {
+			$totalht += $line[1];
+			$totalvat += $line[1] * $line[2] / 100;
+		}
+		$sql = 'INSERT INTO '.MAIN_DB_PREFIX.'facture_fourn (ref, entity, type, fk_soc, fk_statut, datef, vat_reverse_charge, total_ht, total_tva, total_ttc)';
+		$sql .= " VALUES ('TEST160-".$db->escape($ref)."', ".((int) $conf->entity).', '.$type.', '.$socid.", 1, '2100-01-01', ".$reversecharge.', '.$totalht.', '.$totalvat.', '.($totalht + $totalvat).')';
+		$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+		$invoiceid = (int) $db->last_insert_id(MAIN_DB_PREFIX.'facture_fourn');
+		foreach ($lines as $line) {
+			$vat = $line[1] * $line[2] / 100;
+			$sql = 'INSERT INTO '.MAIN_DB_PREFIX.'facture_fourn_det (fk_facture_fourn, fk_product, product_type, tva_tx, total_ht, tva, total_ttc)';
+			$sql .= ' VALUES ('.$invoiceid.', '.$line[0].', 0, '.$line[2].', '.$line[1].', '.$vat.', '.($line[1] + $vat).')';
+			$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+		}
+		return $invoiceid;
+	}
+
+	/**
 	 * Create cumulative or incremental lines, with two partial payments per invoice.
 	 *
 	 * @param int $productType Product or service
