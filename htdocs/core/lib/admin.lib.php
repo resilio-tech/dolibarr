@@ -137,34 +137,36 @@ function isNewerReleaseOfSameMajorVersion(string $versiondb, string $versionprog
 }
 
 /**
- *	Replay the migration file of the current major version and tag the database with the program version.
+ *	Replay a migration file of the current major version and tag the database with the program version.
  *
- *	@param	DoliDB	$db			Database handler
- *	@param	string	$versiondb	Version of the database
- *	@return	bool				True if the database is now tagged with the program version
+ *	@param	DoliDB	$db				Database handler
+ *	@param	string	$versiondb		Version of the database
+ *	@param	string	$migrationfile	Full path of the migration file
+ *	@return	bool					False if the file can not be read or if another process already tagged the database
  */
-function upgradeDatabaseToNewerReleaseOfSameMajorVersion(DoliDB $db, string $versiondb): bool
+function upgradeDatabaseToNewerReleaseOfSameMajorVersion(DoliDB $db, string $versiondb, string $migrationfile): bool
 {
 	global $conf;
 
-	$sqlsetversion = "UPDATE ".MAIN_DB_PREFIX."const SET value = ";
-	$sqlwhereversion = " WHERE ".$db->decrypt('name')." = 'MAIN_VERSION_LAST_UPGRADE' AND entity = 0 AND ".$db->decrypt('value')." = ";
-	$resql = $db->query($sqlsetversion.$db->encrypt(DOL_VERSION).$sqlwhereversion."'".$db->escape($versiondb)."'");
+	if (!is_readable($migrationfile)) {
+		dol_syslog("admin.lib::upgradeDatabaseToNewerReleaseOfSameMajorVersion can not read ".$migrationfile, LOG_ERR);
+		return false;
+	}
+
+	$sql = "UPDATE ".MAIN_DB_PREFIX."const SET value = ".$db->encrypt(DOL_VERSION);
+	$sql .= " WHERE ".$db->decrypt('name')." = 'MAIN_VERSION_LAST_UPGRADE' AND entity = 0 AND ".$db->decrypt('value')." = '".$db->escape($versiondb)."'";
+	$resql = $db->query($sql);
 	if (!$resql || $db->affected_rows($resql) != 1) {
 		return false;
 	}
-
-	$majorversion = (int) DOL_MAJOR_VERSION;
-	$migrationfile = DOL_DOCUMENT_ROOT.'/install/mysql/migration/'.($majorversion - 1).'.0.0-'.$majorversion.'.0.0.sql';
-	@set_time_limit(300);
-	if (!is_readable($migrationfile) || run_sql($migrationfile, 1, 0, 1, '', 'default', 32768, 0, 0, 0, 0, $db->database_name) <= 0) {
-		$db->query($sqlsetversion.$db->encrypt($versiondb).$sqlwhereversion."'".$db->escape(DOL_VERSION)."'");
-		dol_syslog("admin.lib::upgradeDatabaseToNewerReleaseOfSameMajorVersion failed to replay ".$migrationfile." from version ".$versiondb, LOG_ERR);
-		return false;
-	}
-
 	$conf->global->MAIN_VERSION_LAST_UPGRADE = DOL_VERSION;
-	dol_syslog("admin.lib::upgradeDatabaseToNewerReleaseOfSameMajorVersion database upgraded from version ".$versiondb." to ".DOL_VERSION." by replaying ".$migrationfile, LOG_NOTICE);
+
+	@set_time_limit(300);
+	if (run_sql($migrationfile, 1, 0, 1, '', 'default', 32768, 0, 0, 0, 0, $db->database_name) > 0) {
+		dol_syslog("admin.lib::upgradeDatabaseToNewerReleaseOfSameMajorVersion database upgraded from version ".$versiondb." to ".DOL_VERSION." by replaying ".$migrationfile, LOG_NOTICE);
+	} else {
+		dol_syslog("admin.lib::upgradeDatabaseToNewerReleaseOfSameMajorVersion database tagged with version ".DOL_VERSION." but some requests of ".$migrationfile." failed, see the errors above", LOG_ERR);
+	}
 
 	return true;
 }
