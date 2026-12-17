@@ -275,6 +275,103 @@ class ExpenseReportTest extends CommonClassTest
 	}
 
 	/**
+	 * Entities a draft expense report of entity 2 is validated from
+	 *
+	 * @return	array<string,array{0:int}>
+	 */
+	public function validatingEntityProvider(): array
+	{
+		return array(
+			'same entity' => array(2),
+			'entity sharing the expense reports' => array(3),
+		);
+	}
+
+	/**
+	 * Validating a draft expense report outside the first entity moves the index of its files to the folder of the new ref.
+	 *
+	 * @param	int		$validatingentity	Entity the user validates from
+	 * @return	void
+	 *
+	 * @dataProvider validatingEntityProvider
+	 */
+	public function testExpenseReportValidRenamesEcmFilesIndexOutsideFirstEntity(int $validatingentity)
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		require_once DOL_DOCUMENT_ROOT.'/ecm/class/ecmfiles.class.php';
+
+		$saventity = $conf->entity;
+		$conf->entity = 2;
+		$conf->expensereport->multidir_output[2] = DOL_DATA_ROOT.'/2/expensereport';
+
+		try {
+			$expensereport = new ExpenseReport($db);
+			$expensereport->initAsSpecimen();
+			$expensereport->status = 0;
+			$expensereport->fk_statut = 0;
+			$this->assertGreaterThan(0, $expensereport->create($user), (string) $expensereport->error);
+			$this->assertGreaterThan(0, $expensereport->fetch($expensereport->id), (string) $expensereport->error);
+			$this->assertEquals(2, $expensereport->entity);
+
+			$provref = $expensereport->ref;
+			$receiptid = $this->createEcmFileIndex('2/expensereport/'.$provref, 'receipt.jpg', $expensereport);
+			$pdfid = $this->createEcmFileIndex('2/expensereport/'.$provref, $provref.'.pdf', $expensereport);
+
+			$conf->entity = $validatingentity;
+			$this->assertGreaterThan(0, $expensereport->setValidate($user), (string) $expensereport->error);
+			$newref = $expensereport->ref;
+			$this->assertNotEquals($provref, $newref);
+
+			$ecmfile = new EcmFiles($db);
+			$ecmfile->fetch($receiptid);
+			$this->assertEquals('2/expensereport/'.$newref, $ecmfile->filepath);
+			$this->assertEquals('receipt.jpg', $ecmfile->filename);
+
+			$ecmfile = new EcmFiles($db);
+			$ecmfile->fetch($pdfid);
+			$this->assertEquals('2/expensereport/'.$newref, $ecmfile->filepath);
+			$this->assertEquals($newref.'.pdf', $ecmfile->filename);
+
+			$expensereport->delete($user);
+		} finally {
+			unset($conf->expensereport->multidir_output[2]);
+			$conf->entity = $saventity;
+		}
+	}
+
+	/**
+	 * Create the index line of a file attached to an expense report
+	 *
+	 * @param	string			$filepath		Path relative to DOL_DATA_ROOT, as stored by the index
+	 * @param	string			$filename		File name
+	 * @param	ExpenseReport	$expensereport	Expense report the file is attached to
+	 * @return	int								Id of the index line
+	 */
+	private function createEcmFileIndex(string $filepath, string $filename, ExpenseReport $expensereport): int
+	{
+		global $user, $db;
+
+		$ecmfile = new EcmFiles($db);
+		$ecmfile->filepath = $filepath;
+		$ecmfile->filename = $filename;
+		$ecmfile->label = md5($filepath.'/'.$filename);
+		$ecmfile->fullpath_orig = $filename;
+		$ecmfile->gen_or_uploaded = 'uploaded';
+		$ecmfile->entity = $expensereport->entity;
+		$ecmfile->src_object_type = $expensereport->table_element;
+		$ecmfile->src_object_id = $expensereport->id;
+		$id = $ecmfile->create($user);
+		$this->assertGreaterThan(0, $id, $ecmfile->errorsToString());
+
+		return $id;
+	}
+
+	/**
 	 * testExpenseReportInForeignCurrency
 	 *
 	 * Lines typed in the currency of the expense report are converted to the company currency with its rate,
